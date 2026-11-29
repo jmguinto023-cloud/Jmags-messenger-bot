@@ -2129,6 +2129,42 @@ class Bot {
       this.log.info(`personal form link skipped ${pageName} ${short(psid)}: sent within 10 minutes`);
       return;
     }
+    // Main Page: deliver the staff-triggered link through the authorized Botcake
+    // integration. The old Meta app still receives staff echoes but is not used
+    // for this send. Do not change Cavite, AI replies, or the booking callback.
+    if (pageName === 'sanpablo' && String(page?.id || '') === '102622881557025') {
+      const project = 'https://fhjarnogglakehaztbbj.supabase.co';
+      const key = this.cfg.supabaseServiceRoleKey;
+      if (!key || String(this.cfg.supabaseUrl || '').replace(/\/+$/, '') !== project) {
+        this.log.warn('Main staff booking link: authorized integration not configured');
+        return;
+      }
+      const pending = this.staffBookingLinksInFlight ||= new Set();
+      const recipient = String(psid);
+      if (pending.has(recipient)) return;
+      pending.add(recipient);
+      try {
+        const res = await fetch(project + '/functions/v1/jmags-staff-booking-link', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + key, apikey: key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ purpose: 'staff_booking_link', page_id: '102622881557025', psid: recipient }),
+          signal: AbortSignal.timeout(20000),
+        });
+        const result = await res.json().catch(() => null);
+        if (!res.ok || result?.sent !== true) {
+          this.log.warn(`Main staff booking link not verified (HTTP ${res.status}); no duplicate fallback`);
+          return;
+        }
+        thread.personalLinkSentAt = now;
+        this.store.flushNow();
+        this.log.info(`personal form link sent sanpablo ${short(psid)} via Botcake`);
+      } catch {
+        this.log.warn('Main staff booking link delivery unverified; no duplicate fallback');
+      } finally {
+        pending.delete(recipient);
+      }
+      return;
+    }
     const link = this.cfg.bookingShortLink ? this.shortBookingLink(psid, pageName) : bookingConfirm.bookingFormLink(this.cfg, psid, pageName);
     if (!link) {
       this.log.info(`personal form link skipped ${pageName} ${short(psid)}: could not sign link`);
