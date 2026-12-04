@@ -1039,3 +1039,33 @@ test('today tab lists hot leads oldest first and skips a finished booking', asyn
     assert.doesNotMatch(page, /hot-old-aa11/);
   } finally { await s.close(); }
 });
+
+test('ops dashboard: copy-form-link.js is served, the 7-tab dock stays one row, and wide tables scroll inside their card', async () => {
+  const s = await setup();
+  try {
+    const js = await fetch(`${s.base}/copy-form-link.js`);
+    assert.equal(js.status, 200, 'the Copy form link script loads');
+    assert.match(js.headers.get('content-type'), /javascript/);
+    const login = await fetch(`${s.base}/dashboard/login`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'password=secret&next=/ops', redirect: 'manual' });
+    const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
+    const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+    await fetch(`${s.base}/ops/action`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, redirect: 'manual',
+      body: new URLSearchParams({ action: 'create-job', returnTab: 'jobs', customerName: 'Liza Mercado', branch: 'San Pablo', quote: '8500', date: today }).toString() });
+    const id = s.app.store.data.ops.jobs[0].id;
+    await fetch(`${s.base}/ops/action`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, redirect: 'manual',
+      body: new URLSearchParams({ action: 'add-payment', date: today, jobId: id, customerName: 'Liza Mercado', branch: 'San Pablo', type: 'Repair', method: 'GCash', amount: '4000', returnTab: 'money' }).toString() });
+    const money = await (await fetch(`${s.base}/ops?tab=money`, { headers: { cookie } })).text();
+    assert.match(money, /<script src="\/copy-form-link\.js">/);
+    const dockLinks = (money.match(/<nav class="dock"[\s\S]*?<\/nav>/) || [''])[0].match(/<a /g) || [];
+    assert.equal(dockLinks.length, 7);
+    for (const head of ['<th>Branch</th><th>Money in</th>', '<th>Date</th><th>Customer</th><th>Type</th>']) {
+      const at = money.indexOf(head);
+      assert.ok(at > 0, head);
+      assert.match(money.slice(Math.max(0, at - 120), at), /<div class="table-wrap"><table class="table"><thead><tr>$/, `${head} is inside .table-wrap`);
+    }
+    const css = await (await fetch(`${s.base}/ops.css`)).text();
+    const dockRule = (css.match(/\.dock \{[\s\S]*?\}/) || [''])[0];
+    assert.doesNotMatch(dockRule, /repeat\(6/, 'the dock is not limited to 6 columns');
+    assert.match(dockRule, /grid-auto-flow: column/);
+  } finally { await s.close(); }
+});

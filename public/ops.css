@@ -233,11 +233,12 @@ h2 { font-size: 18px; margin: 0; }
 .dock {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
   background: #fff; border-top: 1px solid var(--line);
-  display: grid; grid-template-columns: repeat(6, 1fr);
+  /* One column per tab (7 since the Desk tab), so the dock stays one row and never covers the + buttons. */
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
 }
 .dock a {
   text-decoration: none; color: #3d4742; text-align: center; font-size: 10px; font-weight: 600;
-  padding: 8px 1px 10px; min-width: 0;
+  padding: 8px 1px 10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   line-height: 1.1;
 }

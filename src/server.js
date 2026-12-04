@@ -26,6 +26,8 @@ const FILES = {
   '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
   '/ops.js': ['ops.js', 'text/javascript; charset=utf-8'],
   '/ops.css': ['ops.css', 'text/css; charset=utf-8'],
+  // Loaded by /ops and /dashboard for every "Copy form link" button.
+  '/copy-form-link.js': ['copy-form-link.js', 'text/javascript; charset=utf-8'],
   '/icons/icon-192.png': ['icons/icon-192.png', 'image/png'],
   '/icons/icon-512.png': ['icons/icon-512.png', 'image/png'],
   '/icons/icon-1024.png': ['icons/icon-1024.png', 'image/png'],
