@@ -166,7 +166,7 @@ test('money totals, job ids, warranty date, and sample replies', () => {
   assert.equal(dupes.length, 1);
 
   const sw = fs.readFileSync(path.join(__dirname, '../public/sw.js'), 'utf8');
-  assert.match(sw, /jmags-video-shell-v7/);
+  assert.match(sw, /jmags-ops-shell-v8/);
   assert.match(sw, /\/ops/);
 });
 
@@ -290,7 +290,7 @@ test('import requires the admin token and the operations page stays behind the d
     assert.match(today, /Reorder soon/);
     assert.match(today, /Test capacitor/);
     assert.match(today, /Daily status updates are off/);
-    assert.match(today, /href="\/dashboard"/);
+    assert.doesNotMatch(today, /href="\/dashboard"/, 'no Videos link: the video review page was removed');
     assert.doesNotMatch(today, /keep-me/);
 
     const cavite = await (await fetch(`${s.base}/ops?tab=today&branch=CAVITE`, { headers: { Cookie: jar } })).text();
@@ -324,8 +324,9 @@ test('import requires the admin token and the operations page stays behind the d
     const csv = await (await fetch(`${s.base}/ops/export?kind=jobs`, { headers: { Cookie: jar } })).text();
     assert.match(csv, /JO-261018-001/);
     assert.match(csv, /Liza Mercado/);
-    const dash = await (await fetch(`${s.base}/dashboard`, { headers: { Cookie: jar } })).text();
-    assert.match(dash, /href="\/ops"/);
+    const dash = await fetch(`${s.base}/dashboard`, { headers: { Cookie: jar }, redirect: 'manual' });
+    assert.equal(dash.status, 303, 'the old video page sends staff to Operations');
+    assert.equal(dash.headers.get('location'), '/ops');
   } finally { await s.close(); }
 });
 
@@ -391,56 +392,6 @@ test('jobs can be created, updated, finished, exported, and deleted while paymen
     });
     assert.equal(s.app.store.data.ops.jobs.length, 0);
     assert.equal(s.app.store.data.ops.payments.length, 1);
-  } finally { await s.close(); }
-});
-
-test('a video card can link to a job, and a matching phone is only a suggestion', async () => {
-  const s = await setup();
-  try {
-    ensureOps(s.app.store);
-    s.app.store.data.ops.jobs.push({
-      id: 'JO-261018-001', date: '2026-10-18', visitDate: '2026-10-18', customerName: 'Liza Mercado',
-      phone: '09170001122', city: 'Testville', address: '12 Test Street', status: 'Under Repair',
-      technician: 'JM', branch: 'San Pablo', price: 5000, statusNote: 'hinihintay po ang backlight',
-      psid: '', warrantyEnd: '2027-01-18',
-    });
-    const psid = 'ops-secret-4242';
-    s.app.store.addReview({
-      id: 'rev-ops-1', timestamp: '2026-10-18T04:00:00.000Z', psid, psidHash: 'hash', psidLast4: '4242',
-      type: 'video', url: 'https://cdn.example/tv.mp4', status: 'new', customerName: '',
-    });
-    await s.post(msg(psid, '09170001122', NOON));
-    const thread = s.app.store.thread(psid);
-    assert.equal(thread.jobSuggestion.jobId, 'JO-261018-001');
-    assert.equal(thread.jobSuggestion.reason, 'phone');
-    assert.equal(s.app.store.data.ops.jobs[0].psid, '');
-    const jar = await cookie(s.base);
-    const html = await (await fetch(`${s.base}/dashboard`, { headers: { Cookie: jar } })).text();
-    assert.match(html, /Link to job/);
-    assert.match(html, /Suggested: JO-261018-001 · Liza Mercado \(phone\)/);
-    assert.doesNotMatch(html, /ops-secret-4242/);
-    const denied = await fetch(`${s.base}/dashboard/link-job`, {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'review=rev-ops-1&jobId=JO-261018-001',
-    });
-    assert.equal(denied.status, 403);
-    const linked = await fetch(`${s.base}/dashboard/link-job`, {
-      method: 'POST', redirect: 'manual',
-      headers: { Cookie: jar, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'review=rev-ops-1&jobId=JO-261018-001',
-    });
-    assert.equal(linked.status, 303);
-    assert.equal(s.app.store.data.ops.jobs[0].psid, psid);
-    assert.equal(s.app.store.thread(psid).jobId, 'JO-261018-001');
-    assert.equal(s.app.store.thread(psid).jobSuggestion, null);
-    const after = await (await fetch(`${s.base}/dashboard`, { headers: { Cookie: jar } })).text();
-    assert.match(after, /Linked: JO-261018-001/);
-    assert.doesNotMatch(after, /ops-secret-4242/);
-    const edit = await (await fetch(`${s.base}/ops?tab=jobs&edit=JO-261018-001`, { headers: { Cookie: jar } })).text();
-    assert.match(edit, /Messenger chat/);
-    assert.match(edit, /••4242/);
-    assert.match(edit, /Status note for customer/);
-    assert.doesNotMatch(edit, /ops-secret-4242/);
   } finally { await s.close(); }
 });
 

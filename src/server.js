@@ -6,9 +6,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { passwordOk, readCookie, validSession, sessionCookie, clearCookie } = require('./dash-session');
-const { loginPage, listPage, publicReview, threadsPayload } = require('./dashboard-page');
+const { loginPage } = require('./dashboard-page');
 const { parseSignedRequest } = require('./signed-request');
-const { buildView, applyAction, exportCsv, importOps, linkReviewToJob } = require('./ops');
+const { buildView, applyAction, exportCsv, importOps } = require('./ops');
 const { smsReady, sendJobConfirmation, markJobConfirmed, parseInbound, tokenOk, applyInboundSms } = require('./sms');
 const { opsPage } = require('./ops-page');
 const { activeNow } = require('./schedule');
@@ -22,7 +22,6 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 const FILES = {
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
   '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
-  '/dashboard.js': ['dashboard.js', 'text/javascript; charset=utf-8'],
   '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
   '/ops.js': ['ops.js', 'text/javascript; charset=utf-8'],
   '/ops.css': ['ops.css', 'text/css; charset=utf-8'],
@@ -120,14 +119,12 @@ function createServer({ cfg, bot, log }) {
       return;
     }
 
+    // The video review page was removed (owner, Dec 2026). Old bookmarks and the installed
+    // phone app land on Operations; not logged in -> the Operations login.
     if (req.method === 'GET' && url.pathname === '/dashboard') {
-      if (!validSession(cfg, readCookie(req))) return send(200, loginPage(), 'text/html; charset=utf-8');
-      bot.hydrateReviewConversations().then(() => {
-        send(200, dashboardHtml(), 'text/html; charset=utf-8');
-      }, (e) => {
-        log.warn('conversation hydrate failed', e.message);
-        send(200, dashboardHtml(), 'text/html; charset=utf-8');
-      });
+      if (!validSession(cfg, readCookie(req))) return send(200, loginPage('', '/ops'), 'text/html; charset=utf-8');
+      res.writeHead(303, { Location: '/ops' });
+      res.end('');
       return;
     }
     if (req.method === 'GET' && url.pathname.startsWith('/price-cards/')) {
@@ -211,15 +208,6 @@ function createServer({ cfg, bot, log }) {
       if (since && Number.isNaN(Date.parse(since))) return send(400, 'bad since');
       const rows = bot.store.readConversations(since ? Date.parse(since) : null);
       return sendJson(200, rows);
-    }
-    if (req.method === 'GET' && url.pathname === '/dashboard/api/reviews') {
-      if (!dashOk(cfg, req)) return send(403, 'Forbidden');
-      return sendJson(200, (bot.store.data.reviews || []).map(publicReview));
-    }
-    if (req.method === 'GET' && url.pathname === '/dashboard/api/threads') {
-      if (!dashOk(cfg, req)) return send(403, 'Forbidden');
-      const windowMs = cfg.replyWindowHours * 3600 * 1000;
-      return sendJson(200, threadsPayload(bot.store.data.reviews || [], bot.store.data.threads || {}, bot.now(), windowMs));
     }
     if (req.method === 'GET' && url.pathname === '/dashboard/api/push-status') {
       if (!dashOk(cfg, req)) return send(403, 'Forbidden');
@@ -308,7 +296,7 @@ function createServer({ cfg, bot, log }) {
       return send(403, 'Forbidden');
     }
 
-    const dashPost = req.method === 'POST' && (url.pathname === '/dashboard/login' || url.pathname === '/dashboard/logout' || url.pathname === '/dashboard/reviewed' || url.pathname === '/dashboard/api/reply' || url.pathname === '/dashboard/api/verdict' || url.pathname === '/dashboard/api/booking-link' || url.pathname === '/dashboard/link-job' || url.pathname === '/ops/action');
+    const dashPost = req.method === 'POST' && (url.pathname === '/dashboard/login' || url.pathname === '/dashboard/logout' || url.pathname === '/dashboard/api/booking-link' || url.pathname === '/ops/action');
     if (req.method === 'POST' && (url.pathname === '/webhook' || url.pathname.startsWith('/admin/') || url.pathname === '/dashboard/api/subscribe' || url.pathname === '/data-deletion-callback' || url.pathname === '/sms/inbound' || dashPost)) {
       const chunks = [];
       let size = 0;
@@ -317,11 +305,7 @@ function createServer({ cfg, bot, log }) {
         const raw = Buffer.concat(chunks);
         if (url.pathname === '/dashboard/login') return dashboardLogin(req, raw);
         if (url.pathname === '/dashboard/logout') return dashboardLogout();
-        if (url.pathname === '/dashboard/reviewed') return dashboardReviewed(req, raw);
-        if (url.pathname === '/dashboard/api/reply') return dashboardReply(req, raw);
-        if (url.pathname === '/dashboard/api/verdict') return dashboardVerdict(req, raw);
         if (url.pathname === '/dashboard/api/booking-link') return dashboardBookingLink(req, raw);
-        if (url.pathname === '/dashboard/link-job') return dashboardLinkJob(req, raw);
         if (url.pathname === '/ops/action') return opsAction(req, raw);
         if (url.pathname === '/sms/inbound') return smsInbound(req, raw);
         if (url.pathname === '/dashboard/api/subscribe') return subscribe(req, raw);
@@ -344,7 +328,7 @@ function createServer({ cfg, bot, log }) {
     function dashboardLogin(rq, raw) {
       const params = new URLSearchParams(raw.toString('utf8'));
       const password = params.get('password') || '';
-      const next = params.get('next') === '/ops' ? '/ops' : '/dashboard';
+      const next = '/ops';
       if (!cfg.dashboardPassword) return send(401, loginPage('missing', next), 'text/html; charset=utf-8');
       if (!passwordOk(cfg, password)) return send(401, loginPage('bad', next), 'text/html; charset=utf-8');
       res.writeHead(303, { Location: next, 'Set-Cookie': sessionCookie(cfg, rq) });
@@ -352,14 +336,10 @@ function createServer({ cfg, bot, log }) {
     }
 
     function dashboardLogout() {
-      res.writeHead(303, { Location: '/dashboard', 'Set-Cookie': clearCookie() });
+      res.writeHead(303, { Location: '/ops', 'Set-Cookie': clearCookie() });
       res.end('');
     }
 
-    function dashboardHtml() {
-      const jobs = (bot.store.data.ops && bot.store.data.ops.jobs) || [];
-      return listPage(cfg, bot.store.data.reviews || [], bot.store.data.threads || {}, bot.now(), jobs);
-    }
 
     function viewOpts(u) {
       return {
@@ -440,14 +420,6 @@ function createServer({ cfg, bot, log }) {
       return redirectOps(params, '');
     }
 
-    function dashboardLinkJob(rq, raw) {
-      if (!dashOk(cfg, rq)) return send(403, 'Forbidden');
-      const params = new URLSearchParams(raw.toString('utf8'));
-      const result = linkReviewToJob(bot.store, params.get('review') || '', params.get('jobId') || '');
-      if (!result.ok) return send(400, result.error || 'Bad request');
-      res.writeHead(303, { Location: '/dashboard' });
-      res.end('');
-    }
 
     function dashboardBookingLink(rq, raw) {
       if (!dashOk(cfg, rq)) return sendJson(403, { ok: false, error: 'Unauthorized' });
@@ -458,47 +430,8 @@ function createServer({ cfg, bot, log }) {
       return sendJson(200, { ok: true, url: found.url, page: found.page });
     }
 
-    function dashboardReply(rq, raw) {
-      if (!dashOk(cfg, rq)) return send(403, 'Forbidden');
-      let body;
-      try { body = JSON.parse(raw.toString('utf8')); } catch { return sendJson(400, { ok: false, error: 'Bad JSON' }); }
-      const id = String((body && body.id) || '').trim();
-      if (!id) return sendJson(400, { ok: false, error: 'id required' });
-      bot.replyFromDashboard(id, body.text).then(
-        (result) => sendJson(result.status || 400, { ok: Boolean(result.ok), error: result.error || '', duplicate: Boolean(result.duplicate) }),
-        (e) => {
-          log.error('dashboard reply failed', e.message);
-          sendJson(502, { ok: false, error: 'Hindi naipadala. Subukan ulit.' });
-        },
-      );
-    }
 
-    function dashboardVerdict(rq, raw) {
-      if (!dashOk(cfg, rq)) return send(403, 'Forbidden');
-      let body;
-      try { body = JSON.parse(raw.toString('utf8')); } catch { return sendJson(400, { ok: false, error: 'Bad JSON' }); }
-      const id = String((body && body.id) || '').trim();
-      if (!id) return sendJson(400, { ok: false, error: 'id required' });
-      bot.sendVerdict(id, body.verdict, body.price, body.note).then(
-        (result) => sendJson(result.status || 400, { ok: Boolean(result.ok), error: result.error || '', duplicate: Boolean(result.duplicate) }),
-        (e) => {
-          log.error('dashboard verdict failed', e.message);
-          sendJson(502, { ok: false, error: 'Hindi naipadala. Subukan ulit.' });
-        },
-      );
-    }
 
-    function dashboardReviewed(rq, raw) {
-      if (!validSession(cfg, readCookie(rq))) {
-        res.writeHead(303, { Location: '/dashboard' });
-        res.end('');
-        return;
-      }
-      const id = new URLSearchParams(raw.toString('utf8')).get('id') || '';
-      bot.store.markReviewed(id, bot.now());
-      res.writeHead(303, { Location: '/dashboard' });
-      res.end('');
-    }
 
     function subscribe(rq, raw) {
       if (!dashOk(cfg, rq)) return send(403, 'Forbidden');

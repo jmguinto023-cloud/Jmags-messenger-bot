@@ -1094,29 +1094,8 @@ test('a Cavite staff echo confirms with the Cavite Page token', async () => {
   } finally { await s.close(); }
 });
 
-test('copy form link uses the card id for both Pages and does not touch the chat', async () => {
-  const { listPage } = require('../src/dashboard-page');
+test('the Operations copy-form-link endpoint uses the card id for both Pages and does not touch the chat', async () => {
   const { threadCardId } = require('../src/form-link-card');
-  const shown = '5550001111';
-  const html = listPage({ replyWindowHours: 23.5, pageId: PAGE }, [{
-    id: 'aa11bb22cc33dd44',
-    timestamp: new Date().toISOString(),
-    psid: shown,
-    psidLast4: '1111',
-    customerName: 'Ana Cruz',
-    status: 'new',
-    type: 'photo',
-    summary: {},
-  }], {
-    [shown]: { history: [{ role: 'user', content: '09171234567', ts: Date.now() }], lastUserTs: Date.now() },
-  }, Date.now(), []);
-  assert.match(html, /Copy form link/);
-  assert.match(html, /data-card-id="aa11bb22cc33dd44"/);
-  assert.match(html, /data-find="Ana Cruz 1111 4567"/);
-  assert.match(html, /id="card-search"/);
-  assert.equal(html.includes(shown), false);
-  assert.equal(html.match(/data-find="([^"]+)"/)[1].includes('09171234567'), false);
-
   const s = await setup({ CAVITE_PAGE_ACCESS_TOKEN: 'CAV-TOKEN', ADMIN_TOKEN: 'adm' });
   try {
     const denied = await fetch(`${s.base}/dashboard/api/booking-link`, {

@@ -200,8 +200,7 @@ function header(view) {
     <div class="brand">
       <div class="logo" aria-hidden="true">JMAG</div>
       <div>
-        <a class="name" href="${href(view, { tab: 'today' })}">Operations</a><br>
-        <a class="videos" href="/dashboard">Videos</a>
+        <a class="name" href="${href(view, { tab: 'today' })}">Operations</a>
       </div>
     </div>
     <span class="branch-label">BRANCH</span>
