@@ -1,9 +1,8 @@
 'use strict';
-// Video-review PWA: cache the app shell icons, network-first for data and for the dashboard page and script.
-const CACHE = 'jmags-video-shell-v7';
+// Operations PWA: cache the app shell icons, network-first for the pages and scripts.
+const CACHE = 'jmags-ops-shell-v8';
 const SHELL = [
   '/dashboard.css',
-  '/dashboard.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
@@ -33,7 +32,6 @@ function isDataRequest(url) {
   // The dashboard HTML is the review list, so it stays network-first for data.
   // The script and stylesheet used to be cache-first, which left phones on an old button.
   return url.pathname === '/dashboard'
-    || url.pathname === '/dashboard.js'
     || url.pathname === '/dashboard.css'
     || url.pathname.startsWith('/dashboard/')
     || url.pathname === '/ops'
@@ -82,16 +80,16 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(data.title || "JMAG's Video Review", {
     body: data.body || 'New video to review',
     icon: '/icons/icon-192.png?v=2',
-    data: { url: data.url || '/dashboard' },
+    data: { url: data.url || '/ops' },
   }));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || '/dashboard';
+  const target = (event.notification.data && event.notification.data.url) || '/ops';
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
     for (const client of list) {
-      if (client.url.includes('/dashboard') && 'focus' in client) return client.focus();
+      if (client.url.includes('/ops') && 'focus' in client) return client.focus();
     }
     if (self.clients.openWindow) return self.clients.openWindow(target);
   }));

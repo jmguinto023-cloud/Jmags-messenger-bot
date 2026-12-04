@@ -115,41 +115,16 @@ npm start           # run (needs env, see .env.example)
 - Storage: `DATA_DIR/state.json` (atomic writes); chats purged after DATA_RETENTION_DAYS of inactivity.
   Job orders, payments, parts, and ad spend live in the same file (`data.ops`) and are not purged with chats.
   `render.yaml` mounts a 1 GB disk at `/data` and sets `DATA_DIR=/data`, so this file survives restarts and deploys when that disk is attached to the service. The container disk by itself is ephemeral. There is no Postgres.
-- `GET /dashboard` is an installable PWA ("JMAG's Video Review" / "JMAG Videos") for phones and desktop
-  Chrome or Edge. It asks for `DASHBOARD_PASSWORD` and sets an HttpOnly cookie. The list is newest first:
-  name, Manila time, size, brand, problem, location, and the photo or video.
-  Under each card are the last 10 messages (customer, bot, or Ivan, Manila time) and a reply box.
-  **Send** posts to `POST /dashboard/api/reply` (same dashboard cookie or admin token; unauthenticated requests are rejected).
-  The send uses Messenger `messaging_type: RESPONSE` and no `HUMAN_AGENT` tag. Outside the reply window
-  (`REPLY_WINDOW_HOURS`, default 23.5, inside Meta's 24 hours) the page shows
-  `Lampas na sa 24 oras, i-reply sa Business Suite` and nothing is sent. Text over 2000 characters is rejected.
-  A dashboard reply pauses that chat like Ivan typing in the inbox (`HUMAN_PAUSE_MINUTES`, staff grace, idle auto-resume),
-  cancels a pending video follow-up, marks the card **Sinagot ni Ivan**, and is stored in the conversation.
-  The echo of our own app id is ignored so the line is not saved twice. A double-tap sends once.
-  Enter sends on a computer; a phone uses the button. Success or the error shows on the card.
-  While the tab is visible the card history refreshes about every 15 seconds.
-  **Kopyahin ang pangalan** copies the customer name for the inbox search.
-  If the profile lookup fails, the card and the push say `Customer ••` plus the last 4 digits of the PSID.
-  That label is not copied. **Kopyahin ang mensahe** copies the customer's first message instead.
-  A name the customer states in chat (`ako si`, `pangalan ko si`, `my name is`) is used when the profile has no name.
-  **Buksan ang Inbox** is only the inbox list,
-  `https://business.facebook.com/latest/inbox/all?asset_id={PAGE_ID}`.
-  Thread deep links (`selected_item_id`, the Android package intent, and `facebook.com/{page}/inbox/{thread}`)
-  are not on the card. `GET /admin/inbox-candidates?psid=` (Bearer `ADMIN_TOKEN`) still lists those candidate URLs.
-  The Graph id and `link` come from
-  `GET /{page-id}/conversations?platform=messenger&user_id={PSID}&fields=id,link,updated_time,participants`
-  and are cached. The business id comes from `GET /{page-id}?fields=business`.
-  The service worker is network-first for the dashboard page, script, and stylesheet, and reloads once when a new worker takes control.
-  Mark reviewed drops it from the New count.
-  The shell is cached by the service worker; the review list is network-first.
-  New photos and videos can send a Web Push if `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` are set.
-  Generate a pair with `npx web-push generate-vapid-keys` and put both values in the host env (never commit
-  the private key). Subscriptions are stored in `/data/push-subscriptions.json`. The page has an
-  **Enable notifications** button. If the keys are missing, the dashboard still loads and says notifications
-  are not set up. Optional `ALERT_WEBHOOK_URL` receives `POST {psid, type, url, snippet, timestamp}` as well.
-- `GET /ops` is JMAG's Operations (same dashboard password and cookie as `/dashboard`). It is a mobile-first
-  page with branch filters ALL / SAN PABLO / CAVITE and tabs Today, Jobs, Customers, Money, Finance, and Parts.
-  The video page links to Operations, and Operations links back to Videos. Each video card has **Link to job**.
+- The video review page (`GET /dashboard`, "JMAG's Video Review") was removed in Dec 2026. `/dashboard` now shows the
+  Operations login, or sends a logged-in user to `/ops`. The review list, thread, reply, verdict, mark-reviewed and
+  link-job endpoints are gone, and new photos and videos no longer send a Web Push. Photos and videos are still saved
+  as cards (`data.reviews`) so Operations can link a job to the Messenger chat, the Page Inbox label is still applied,
+  and `ALERT_WEBHOOK_URL` still receives `POST {psid, type, url, snippet, timestamp}`.
+  Web Push (if `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` are set) is still used for booking alerts and opens `/ops`;
+  existing subscriptions in `/data/push-subscriptions.json` keep working. The installable app is now
+  "JMAG's Operations" (`/manifest.webmanifest`, start URL `/ops`).
+- `GET /ops` is JMAG's Operations (`DASHBOARD_PASSWORD`, HttpOnly cookie). It is a mobile-first
+  page with branch filters ALL / SAN PABLO / CAVITE and tabs Today, Jobs, Customers, Desk, Money, Finance, and Parts.
   Each job has a **Messenger chat** field and a **Status note for customer**.
   Real shop rows are not in git. After deploy, `POST /admin/ops/import` with `Authorization: Bearer ADMIN_TOKEN`
   accepts JSON `{ jobsCsv, paymentsCsv, adSpendCsv, customers, parts, bookings, expenses, otherIncome }`

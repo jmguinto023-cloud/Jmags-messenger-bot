@@ -200,8 +200,7 @@ function header(view) {
     <div class="brand">
       <div class="logo" aria-hidden="true">JMAG</div>
       <div>
-        <a class="name" href="${href(view, { tab: 'today' })}">Operations</a><br>
-        <a class="videos" href="/dashboard">Videos</a>
+        <a class="name" href="${href(view, { tab: 'today' })}">Operations</a>
       </div>
     </div>
     <span class="branch-label">BRANCH</span>
@@ -765,9 +764,9 @@ function moneyTab(view) {
         <div class="stat bad"><span>Costs</span><strong>${peso(m.costs)}</strong></div>
         <div class="stat good"><span>Profit</span><strong>${peso(m.profit)}</strong></div>
       </div>
-      <table class="table"><thead><tr><th>Branch</th><th>Money in</th><th>Costs</th><th>Profit</th></tr></thead>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Branch</th><th>Money in</th><th>Costs</th><th>Profit</th></tr></thead>
         <tbody>${branches}<tr><td><b>Total</b></td><td><b>${peso(m.collected)}</b></td><td><b>${peso(m.costs)}</b></td><td class="ok"><b>${peso(m.profit)}</b></td></tr></tbody>
-      </table>
+      </table></div>
       <p class="explain">Real profit per branch is its own collections and other income, minus its own expenses and ad spend. Money in = payments collected + other income.</p>
       <p>${profit}% of the money in is left as profit.</p>
       ${noExpenses ? '<p class="callout">No expenses recorded in this period, so this profit is not real yet. Tap “+ Add expense” for parts, fuel, pay, rent and utilities.</p>' : ''}
@@ -791,7 +790,7 @@ function moneyTab(view) {
     </section>
     <section class="card">
       <header><h2>Payments</h2><a class="ghost" href="/ops/export?kind=money&amp;branch=${esc(view.branchLabel)}&amp;period=${esc(view.period)}">⤓ Export CSV</a></header>
-      <table class="table"><thead><tr><th>Date</th><th>Customer</th><th>Type</th><th>Method</th><th>Branch</th><th>Amount</th><th></th></tr></thead><tbody>${pays}</tbody></table>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Customer</th><th>Type</th><th>Method</th><th>Branch</th><th>Amount</th><th></th></tr></thead><tbody>${pays}</tbody></table></div>
     </section>
     <section class="card">
       <header><h2>Expenses · ${esc(title)} · month to date</h2><b>${peso(expenses.reduce((s, e) => s + Number(e.amount || 0), 0))}</b></header>
@@ -1034,7 +1033,7 @@ function partsTab(view) {
     <div class="page-head"><h1>Parts &amp; stock</h1><button class="btn green" type="button" data-open="part-form">+ Add part</button></div>
     <section class="card">
       <header><span>${view.parts.length} item${view.parts.length === 1 ? '' : 's'}</span><b>Stock value at cost: ${peso(value)}</b></header>
-      <table class="table"><thead><tr><th>Part</th><th>Branch</th><th>Price</th><th>In stock</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Part</th><th>Branch</th><th>Price</th><th>In stock</th></tr></thead><tbody>${rows}</tbody></table></div>
     </section>
     ${moneyModal('part-form', 'Add part', view, `
       ${field('Part name *', '<input name="name" required>')}

@@ -30,7 +30,6 @@ const { currentPage, routeEntry, storageKey, withPage } = require('./pages');
 const { PageSwitches, pageKey } = require('./page-switches');
 const { mediaReceivedNote, applyCustomerGuard, asksCheckupFee, checkupFeeReply, scriptedReply, quoteKnownTv, CHECKUP_NUDGE, listEstimate, wantsListedPrice, knownSize, discountReply } = require('./estimate');
 const { quickReply } = require('./quick-replies');
-const { composeVerdict } = require('./verdict');
 const interestFollowup = require('./interest-followup');
 const { ensureHomeVisitFee, HOME_VISIT_FEE_LINE, homeVisitIntent } = require('./home-visit-fee');
 const { maybeReplyToTestChallenge } = require('./messenger-test');
@@ -974,7 +973,6 @@ class Bot {
     const convo = await this.graph.findConversation(psid);
     if (!customerName && convo && convo.name) customerName = convo.name;
     if (!customerName && summary.name) customerName = summary.name;
-    const shown = customerLabel(customerName, psid);
     const inquiry = await this.inquiryContext(psid, t);
     for (const m of items) {
       const type = m.type === 'image' ? 'photo' : m.type;
@@ -1010,15 +1008,6 @@ class Bot {
         conversationLink: convo?.link || '',
         psidLast4: String(psid).slice(-4),
       });
-      if (this.push) {
-        try {
-          await this.push.notify({
-            title: type === 'video' ? 'New video to review' : 'New photo to review',
-            body: `${shown} sent a ${type}`,
-            url: '/dashboard',
-          });
-        } catch (e) { this.log.warn('push notify failed', e.message); }
-      }
     }
   }
 
@@ -2390,7 +2379,7 @@ class Bot {
 
   async notifyStaff(title, body) {
     if (!this.push) return;
-    try { await this.push.notify({ title, body, url: '/dashboard' }); } catch (e) { this.log.warn('push notify failed', e.message); }
+    try { await this.push.notify({ title, body, url: '/ops' }); } catch (e) { this.log.warn('push notify failed', e.message); }
   }
 
   async sendTipsOnce(psid) {
@@ -2485,28 +2474,6 @@ class Bot {
       .slice(-12);
   }
 
-  // Staff pick Repairable / Not repairable / Need clearer video on a video card; the bot sends the answer.
-  async sendVerdict(reviewId, verdict, price, note) {
-    const composed = composeVerdict({ verdict, price, note });
-    if (!composed.ok) return { ok: false, status: 400, error: composed.error };
-    const res = await this.replyFromDashboard(reviewId, composed.text, { verdict: true });
-    if (!res.ok) return res;
-    const row = (this.store.data.reviews || []).find((r) => r.id === reviewId);
-    if (row && row.psid && String(verdict) === 'repairable') {
-      const page = this.pageForReview(row);
-      const size = (row.summary && row.summary.size) || (this.store.thread(row.psid).slots || {}).size;
-      const send = () => this.sendPriceCard(row.psid, composed.text, { size });
-      await (page && currentPage() !== page ? withPage(page, send) : send());
-    }
-    if (row && row.psid) {
-      const now = this.now();
-      this.store.markReviewed(reviewId, now);
-      const t = this.store.thread(row.psid);
-      t.videoVerdict = { verdict: String(verdict), price: composed.price, at: now };
-      this.store.save();
-    }
-    return res;
-  }
 
   async handoff(psid, reason, holdingText, sendOpts = {}) {
     const switched = await this.pageSwitchReason(psid);
@@ -3219,40 +3186,6 @@ class Bot {
     }
   }
 
-  // Fill conversation id/link for reviews saved before a lookup succeeded.
-  async hydrateReviewConversations() {
-    const rows = this.store.data.reviews || [];
-    let changed = false;
-    for (const row of rows) {
-      if (!row || !row.psid) continue;
-      const needsId = !row.conversationId;
-      const needsName = !String(row.customerName || '').trim();
-      if (!needsId && !needsName) continue;
-      const page = this.pageForReview(row);
-      const found = await withPage(page, () => this.graph.findConversation(row.psid));
-      if (found) {
-        if (needsId && found.id) {
-          row.conversationId = found.id;
-          row.conversationLink = found.link || '';
-          row.conversationUpdatedTime = found.updatedTime || '';
-          changed = true;
-        }
-        if (needsName && found.name) {
-          row.customerName = found.name;
-          changed = true;
-        }
-      }
-      if (!String(row.customerName || '').trim()) {
-        const thread = (row.threadKey && this.store.data.threads[row.threadKey]) || this.store.data.threads[row.psid];
-        const chatName = thread && summarizeConversation(thread.history).name;
-        if (chatName) {
-          row.customerName = chatName;
-          changed = true;
-        }
-      }
-    }
-    if (changed) this.store.save();
-  }
 
   // Admin: every id and candidate inbox URL for one PSID. Does not change the thread.
   async inboxCandidates(psid) {

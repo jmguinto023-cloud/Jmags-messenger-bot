@@ -698,16 +698,33 @@ test('a short link still confirms the chat when the form notification has no tok
 });
 
 test('BOOKING_SHORT_LINK sends /b/<code> and old codes still open', async () => {
-  const s = await setup({ BOOKING_SHORT_LINK: 'true' });
+  // The Main Page sends the staff link through Botcake (see the Main test below), so the
+  // signed-link path is exercised on the Cavite Page.
+  const s = await setup({ BOOKING_SHORT_LINK: 'true', CAVITE_PAGE_ACCESS_TOKEN: 'CAV-TOKEN' });
   try {
     s.app.cfg.publicBaseUrl = s.base;
+    const cav = s.app.cfg.pages.find((p) => p.key === 'cavite');
     const psid = '5550004420';
-    s.app.bot.store.addTurn(psid, 'user', 'hello po', Date.now());
-    await s.webhook(echo(psid, SAVED_REPLY));
+    await withPage(cav, () => s.app.bot.store.addTurn(psid, 'user', 'hello po', Date.now()));
+    await s.webhook(echo(psid, SAVED_REPLY, CAVITE));
     const url = personalMsgs(s.mock)[0].message.text.slice('👇 Booking link po ninyo: '.length);
     assert.match(url, /\/b\/[A-Za-z0-9]{8}$/);
     const parsed = await shortLinkTarget(url);
-    assert.deepEqual(bc.readToken(s.app.cfg, parsed.searchParams.get('token')), { psid, page: 'sanpablo' });
+    assert.deepEqual(bc.readToken(s.app.cfg, parsed.searchParams.get('token')), { psid, page: 'cavite' });
+  } finally { await s.close(); }
+});
+
+test('on the Main Page the staff saved reply goes through Botcake, never the old Meta app', async () => {
+  const s = await setup();
+  const warns = [];
+  s.app.bot.log.warn = (...a) => warns.push(a.map(String).join(' '));
+  try {
+    const psid = '5550004421';
+    s.app.cfg.botEnabled = false;
+    s.app.bot.store.addTurn(psid, 'user', 'hello po', Date.now());
+    await s.webhook(echo(psid, SAVED_REPLY));
+    assert.equal(personalMsgs(s.mock).length, 0, 'no link through the old Meta app');
+    assert.ok(warns.some((w) => w.includes('Main staff booking link: authorized integration not configured')));
   } finally { await s.close(); }
 });
 
@@ -721,66 +738,68 @@ test('the saved-reply phrase matches after normalizing case, spaces, punctuation
 });
 
 test('a staff saved reply with no URL sends one signed booking link', async () => {
-  const s = await setup();
+  // Cavite Page: the Main Page uses Botcake for this (tested above).
+  const s = await setup({ CAVITE_PAGE_ACCESS_TOKEN: 'CAV-TOKEN' });
+  const cav = s.app.cfg.pages.find((p) => p.key === 'cavite');
   const notes = [];
   s.app.bot.log.info = (...a) => notes.push(a.map(String).join(' '));
   try {
     const psid = '5550004411';
     s.app.cfg.botEnabled = false;
     s.app.cfg.publicBaseUrl = s.base;
-    s.app.bot.store.addTurn(psid, 'user', 'hello po', Date.now());
-    await s.webhook(echo(psid, SAVED_REPLY));
+    await withPage(cav, () => s.app.bot.store.addTurn(psid, 'user', 'hello po', Date.now()));
+    await s.webhook(echo(psid, SAVED_REPLY, CAVITE));
     assert.equal(personalMsgs(s.mock).length, 1);
     assert.equal(personalMsgs(s.mock)[0].recipient.id, psid);
     const url = personalMsgs(s.mock)[0].message.text.slice('👇 Booking link po ninyo: '.length);
     const parsed = new URL(url);
     assert.equal(parsed.host, 'jmagscutomerform.netlify.app');
     assert.equal(parsed.searchParams.get('psid'), psid);
-    assert.equal(parsed.searchParams.get('page'), 'sanpablo');
-    assert.deepEqual(bc.readToken(s.app.cfg, parsed.searchParams.get('token')), { psid, page: 'sanpablo' });
+    assert.equal(parsed.searchParams.get('page'), 'cavite');
+    assert.deepEqual(bc.readToken(s.app.cfg, parsed.searchParams.get('token')), { psid, page: 'cavite' });
     assert.equal(bc.readRef(s.app.cfg, parsed.searchParams.get('ref')), psid);
     assert.equal(url.includes('/b/'), false);
     const kept = s.app.store.saveShortLink({
-      psid, page: 'sanpablo', token: parsed.searchParams.get('token'), ref: parsed.searchParams.get('ref'),
+      psid, page: 'cavite', token: parsed.searchParams.get('token'), ref: parsed.searchParams.get('ref'),
     }, Date.now());
     const still = await shortLinkTarget(`${s.base}/b/${kept}`);
     assert.equal(still.searchParams.get('psid'), psid);
     const missing = await shortLinkTarget(`${s.base}/b/zzzzzzzz`);
     assert.equal(missing.search, '');
-    const staleCode = s.app.store.saveShortLink({ psid, page: 'sanpablo', token: 'old', ref: 'old' }, Date.now() - 8 * 86400e3);
+    const staleCode = s.app.store.saveShortLink({ psid, page: 'cavite', token: 'old', ref: 'old' }, Date.now() - 8 * 86400e3);
     const stale = await shortLinkTarget(`${s.base}/b/${staleCode}`);
     assert.equal(stale.search, '');
     assert.equal(s.app.store.data.formLinkSends.filter((row) => row.psid === psid).length, 1);
     assert.equal(s.app.cfg.botEnabled, false);
     assert.equal((s.mock.calls.switches || []).length, 0);
-    assert.ok(notes.some((line) => line.includes('personal form link sent sanpablo') && line.includes('4411') && !line.includes(psid)));
+    assert.ok(notes.some((line) => line.includes('personal form link sent cavite') && line.includes('4411') && !line.includes(psid)));
 
-    await s.webhook(echo(psid, 'Eto po ang schedule form niyo!!!'));
+    await s.webhook(echo(psid, 'Eto po ang schedule form niyo!!!', CAVITE));
     assert.equal(personalMsgs(s.mock).length, 1);
     assert.equal(s.app.store.data.formLinkSends.filter((row) => row.psid === psid).length, 2);
 
     const own = '5550004412';
-    s.app.bot.store.addTurn(own, 'user', 'hi', Date.now());
+    await withPage(cav, () => s.app.bot.store.addTurn(own, 'user', 'hi', Date.now()));
     const before = s.mock.calls.messages.length;
-    await s.webhook(echo(own, SAVED_REPLY, PAGE, '1'));
+    await s.webhook(echo(own, SAVED_REPLY, CAVITE, '1'));
     assert.equal(s.mock.calls.messages.length, before);
     assert.equal(s.app.store.data.formLinkSends.some((row) => row.psid === own), false);
 
-    await s.webhook(echo(psid, personalMsgs(s.mock)[0].message.text));
+    await s.webhook(echo(psid, personalMsgs(s.mock)[0].message.text, CAVITE));
     assert.equal(personalMsgs(s.mock).length, 1);
     assert.equal(s.app.store.data.formLinkSends.filter((row) => row.psid === psid).length, 2);
 
     const oldId = '5550004413';
-    s.app.bot.store.addTurn(oldId, 'user', 'hi', Date.now() - 3 * 86400e3);
-    s.app.bot.store.thread(oldId).lastUserTs = Date.now() - 3 * 86400e3;
-    await s.webhook(echo(oldId, SAVED_REPLY));
+    await withPage(cav, () => s.app.bot.store.addTurn(oldId, 'user', 'hi', Date.now() - 3 * 86400e3));
+    await withPage(cav, () => { s.app.bot.store.thread(oldId).lastUserTs = Date.now() - 3 * 86400e3; });
+    await s.webhook(echo(oldId, SAVED_REPLY, CAVITE));
     assert.equal(s.mock.calls.messages.some((m) => m.recipient.id === oldId), false);
     assert.equal(s.app.store.data.formLinkSends.some((row) => row.psid === oldId), true);
     assert.ok(notes.some((line) => line.includes('personal form link skipped') && line.includes('4413') && line.includes('outside 24h window') && !line.includes(oldId)));
 
     const urlPsid = '5550004414';
-    s.app.bot.store.addTurn(urlPsid, 'user', 'hi', Date.now());
-    await s.webhook(echo(urlPsid, 'https://jmagscutomerform.netlify.app'));
+    await withPage(cav, () => s.app.bot.store.addTurn(urlPsid, 'user', 'hi', Date.now()));
+    await s.webhook(echo(urlPsid, 'https://jmagscutomerform.netlify.app', CAVITE));
     assert.equal(personalMsgs(s.mock).filter((m) => m.recipient.id === urlPsid).length, 1);
   } finally { await s.close(); }
 
@@ -1075,29 +1094,8 @@ test('a Cavite staff echo confirms with the Cavite Page token', async () => {
   } finally { await s.close(); }
 });
 
-test('copy form link uses the card id for both Pages and does not touch the chat', async () => {
-  const { listPage } = require('../src/dashboard-page');
+test('the Operations copy-form-link endpoint uses the card id for both Pages and does not touch the chat', async () => {
   const { threadCardId } = require('../src/form-link-card');
-  const shown = '5550001111';
-  const html = listPage({ replyWindowHours: 23.5, pageId: PAGE }, [{
-    id: 'aa11bb22cc33dd44',
-    timestamp: new Date().toISOString(),
-    psid: shown,
-    psidLast4: '1111',
-    customerName: 'Ana Cruz',
-    status: 'new',
-    type: 'photo',
-    summary: {},
-  }], {
-    [shown]: { history: [{ role: 'user', content: '09171234567', ts: Date.now() }], lastUserTs: Date.now() },
-  }, Date.now(), []);
-  assert.match(html, /Copy form link/);
-  assert.match(html, /data-card-id="aa11bb22cc33dd44"/);
-  assert.match(html, /data-find="Ana Cruz 1111 4567"/);
-  assert.match(html, /id="card-search"/);
-  assert.equal(html.includes(shown), false);
-  assert.equal(html.match(/data-find="([^"]+)"/)[1].includes('09171234567'), false);
-
   const s = await setup({ CAVITE_PAGE_ACCESS_TOKEN: 'CAV-TOKEN', ADMIN_TOKEN: 'adm' });
   try {
     const denied = await fetch(`${s.base}/dashboard/api/booking-link`, {
