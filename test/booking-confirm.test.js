@@ -737,6 +737,57 @@ test('the saved-reply phrase matches after normalizing case, spaces, punctuation
   assert.equal(bc.textIsStaffFormSignal(bc.personalFormLinkText(`${FORM}?token=abc`), { ...phrases, bookingFormUrl: FORM }), false);
 });
 
+test('Main Page: when Botcake stays silent after the staff draft, the booking flow is sent once', async () => {
+  const s = await setup();
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('/functions/v1/jmags-staff-booking-link')) {
+      calls.push(JSON.parse(opts.body));
+      return new Response(JSON.stringify({ ok: true, sent: true, format: 'flow' }), { status: 200 });
+    }
+    return realFetch(url, opts);
+  };
+  try {
+    s.app.cfg.supabaseUrl = 'https://fhjarnogglakehaztbbj.supabase.co';
+    s.app.cfg.bookingBotcakeWaitMs = 400;
+    s.app.cfg.botEnabled = false;
+    const settle = async () => { await Promise.allSettled([...(s.app.bot.botcakeBackups || [])]); };
+
+    // Botcake answered right after the staff message: no backup.
+    const answered = '5550004431';
+    s.app.bot.store.addTurn(answered, 'user', 'hello po', Date.now());
+    await s.webhook(echo(answered, SAVED_REPLY));
+    const later = echo(answered, 'Magpa-Book na', PAGE, '556376998159104');
+    later.entry[0].messaging[0].timestamp = Date.now() + 1000;
+    await s.webhook(later);
+    await settle();
+    assert.equal(calls.length, 0);
+
+    // Botcake stayed silent: one backup flow, through Botcake, never the old Meta app.
+    const silent = '5550004432';
+    s.app.bot.store.addTurn(silent, 'user', 'hello po', Date.now());
+    await s.webhook(echo(silent, SAVED_REPLY));
+    await settle();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], { purpose: 'staff_booking_link', page_id: PAGE, psid: silent });
+    assert.equal(personalMsgs(s.mock).length, 0);
+
+    // Same chat again within 10 minutes: not sent twice.
+    await s.webhook(echo(silent, SAVED_REPLY));
+    await settle();
+    assert.equal(calls.length, 1);
+
+    // The switch BOOKING_BOTCAKE_BACKUP=false turns the backup off.
+    s.app.cfg.bookingBotcakeBackup = false;
+    const off = '5550004433';
+    s.app.bot.store.addTurn(off, 'user', 'hello po', Date.now());
+    await s.webhook(echo(off, SAVED_REPLY));
+    await settle();
+    assert.equal(calls.length, 1);
+  } finally { globalThis.fetch = realFetch; await s.close(); }
+});
+
 test('a staff saved reply with no URL sends one signed booking link', async () => {
   // Cavite Page: the Main Page uses Botcake for this (tested above).
   const s = await setup({ CAVITE_PAGE_ACCESS_TOKEN: 'CAV-TOKEN' });

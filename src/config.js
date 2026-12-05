@@ -128,6 +128,12 @@ function loadConfig(env = process.env) {
     bookingStaffLinkDays: num(env.BOOKING_STAFF_LINK_DAYS, 7),
     // After a staff form-link echo, send one signed link. Empty stays on.
     bookingAutoPersonalLink: bool(env.BOOKING_AUTO_PERSONAL_LINK, true),
+    // Main Page: when staff send the booking draft and Botcake's page keyword stays silent,
+    // send Botcake's booking flow after BOOKING_BOTCAKE_WAIT_MS. Empty stays on.
+    bookingBotcakeBackup: bool(env.BOOKING_BOTCAKE_BACKUP, true),
+    bookingBotcakeWaitMs: num(env.BOOKING_BOTCAKE_WAIT_MS, 15000),
+    // Botcake's Messenger app id(s): their echoes mean Botcake already answered.
+    botcakeAppIds: list(env.BOTCAKE_APP_IDS).length ? list(env.BOTCAKE_APP_IDS) : ['556376998159104'],
     // Saved-reply text that counts as sending the form, even with no URL. | separated.
     bookingLinkTriggerPhrases: phraseList(env.BOOKING_LINK_TRIGGER_PHRASES, ['eto po ang schedule form niyo']),
     // Host for old /b/<code> links. Render sets RENDER_EXTERNAL_URL. PUBLIC_BASE_URL wins when both are set.

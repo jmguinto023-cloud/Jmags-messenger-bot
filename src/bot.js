@@ -2102,8 +2102,10 @@ class Bot {
   // One signed link after staff paste the plain URL. Not a chatbot reply: it ignores
   // BOT_ENABLED and does not turn anything on. Our own message is not a staff link.
   async sendPersonalFormLink(psid, page, pageName) {
-    if (!this.cfg.bookingAutoPersonalLink) {
-      this.log.info(`personal form link skipped ${pageName} ${short(psid)}: BOOKING_AUTO_PERSONAL_LINK is off`);
+    const mainPage = pageName === 'sanpablo' && String(page?.id || '') === '102622881557025';
+    if (mainPage ? !this.cfg.bookingBotcakeBackup : !this.cfg.bookingAutoPersonalLink) {
+      const flag = mainPage ? 'BOOKING_BOTCAKE_BACKUP' : 'BOOKING_AUTO_PERSONAL_LINK';
+      this.log.info(`personal form link skipped ${pageName} ${short(psid)}: ${flag} is off`);
       return;
     }
     const thread = this.store.thread(psid);
@@ -2118,10 +2120,12 @@ class Bot {
       this.log.info(`personal form link skipped ${pageName} ${short(psid)}: sent within 10 minutes`);
       return;
     }
-    // Main Page: deliver the staff-triggered link through the authorized Botcake
-    // integration. The old Meta app still receives staff echoes but is not used
-    // for this send. Do not change Cavite, AI replies, or the booking callback.
-    if (pageName === 'sanpablo' && String(page?.id || '') === '102622881557025') {
+    // Main Page: Botcake's own page keyword normally answers the staff draft with the
+    // booking flow within a few seconds. It sometimes stays silent, so wait, and if no
+    // Botcake echo came after the staff message, send the same Botcake flow ourselves.
+    // Works with the bot, the keywords and the continuous reply ON or OFF.
+    // The old Meta app is not used for this send. Cavite is unchanged.
+    if (mainPage) {
       const project = 'https://fhjarnogglakehaztbbj.supabase.co';
       const key = this.cfg.supabaseServiceRoleKey;
       if (!key || String(this.cfg.supabaseUrl || '').replace(/\/+$/, '') !== project) {
@@ -2132,27 +2136,20 @@ class Bot {
       const recipient = String(psid);
       if (pending.has(recipient)) return;
       pending.add(recipient);
-      try {
-        const res = await fetch(project + '/functions/v1/jmags-staff-booking-link', {
-          method: 'POST',
-          headers: { Authorization: 'Bearer ' + key, apikey: key, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ purpose: 'staff_booking_link', page_id: '102622881557025', psid: recipient }),
-          signal: AbortSignal.timeout(20000),
-        });
-        const result = await res.json().catch(() => null);
-        if (!res.ok || result?.sent !== true) {
-          this.log.warn(`Main staff booking link not verified (HTTP ${res.status}); no duplicate fallback`);
+      const staffAt = thread.lastStaffFormEchoAt || now;
+      const wait = Math.max(0, Number(this.cfg.bookingBotcakeWaitMs) || 0);
+      const job = new Promise((r) => setTimeout(r, wait)).then(async () => {
+        if ((thread.lastBotcakeEchoAt || 0) > staffAt) {
+          this.log.info(`Main staff booking link: Botcake answered ${short(psid)} – no backup needed`);
           return;
         }
-        thread.personalLinkSentAt = now;
-        this.store.flushNow();
-        this.log.info(`personal form link sent sanpablo ${short(psid)} via Botcake`);
-      } catch {
-        this.log.warn('Main staff booking link delivery unverified; no duplicate fallback');
-      } finally {
-        pending.delete(recipient);
-      }
-      return;
+        this.log.info(`Main staff booking link: no Botcake reply for ${short(psid)} after ${Math.round(wait / 1000)}s – sending the booking flow`);
+        await this.sendMainBookingFlow(recipient, thread, now, project, key);
+      }).finally(() => pending.delete(recipient));
+      const jobs = this.botcakeBackups ||= new Set();
+      jobs.add(job);
+      job.finally(() => jobs.delete(job));
+      return; // detached on purpose: the wait must not hold up other webhook events
     }
     const link = this.cfg.bookingShortLink ? this.shortBookingLink(psid, pageName) : bookingConfirm.bookingFormLink(this.cfg, psid, pageName);
     if (!link) {
@@ -2168,6 +2165,28 @@ class Bot {
     thread.personalLinkSentAt = now;
     this.store.flushNow();
     this.log.info(`personal form link sent ${pageName} ${short(psid)}`);
+  }
+
+  // Main Page backup: Botcake's booking flow (falls back to the plain link) via Supabase.
+  async sendMainBookingFlow(recipient, thread, now, project, key) {
+    try {
+      const res = await fetch(project + '/functions/v1/jmags-staff-booking-link', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + key, apikey: key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ purpose: 'staff_booking_link', page_id: '102622881557025', psid: recipient }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const result = await res.json().catch(() => null);
+      if (!res.ok || result?.sent !== true) {
+        this.log.warn(`Main staff booking link not verified (HTTP ${res.status}); no duplicate fallback`);
+        return;
+      }
+      thread.personalLinkSentAt = now;
+      this.store.flushNow();
+      this.log.info(`personal form link sent sanpablo ${short(recipient)} via Botcake (${result.format || 'flow'})`);
+    } catch {
+      this.log.warn('Main staff booking link delivery unverified; no duplicate fallback');
+    }
   }
 
   // Optional. BOOKING_SHORT_LINK sends /b/<code>. Old codes still open when it is off.
@@ -2511,12 +2530,18 @@ class Bot {
     // That path already paused the bot and stored the line. Ignoring the echo
     // keeps it from being counted a second time.
     if (appId && appId === this.cfg.appId) return;
+    // Botcake sent something here (its keyword flow, default reply, or our backup flow).
+    if (appId && (this.cfg.botcakeAppIds || []).includes(appId)) {
+      const bt = this.store.thread(psid);
+      bt.lastBotcakeEchoAt = Math.max(bt.lastBotcakeEchoAt || 0, Number(ev.timestamp) || this.now());
+    }
     if (appId && this.cfg.ignoreEchoAppIds.includes(appId)) return;
     if (this.store.seen(m.mid)) return;
     // Staff pasted the plain form link. Remember the chat. Do not edit their message.
     // Our signed follow-up also contains the host; that echo is not another staff link.
     let follow = null;
     if (bookingConfirm.textIsStaffFormSignal(m.text, this.cfg)) {
+      this.store.thread(psid).lastStaffFormEchoAt = Number(ev.timestamp) || this.now();
       follow = this.noteStaffFormLink(psid, 'staff');
     }
     const t = this.store.thread(psid);
