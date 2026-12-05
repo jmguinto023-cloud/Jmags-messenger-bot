@@ -26,7 +26,7 @@ const {
 const { optOutReason, staffEscalation, publicCommentReply, STAFF_HANDOFF_LINE } = require('./reply-rules');
 const { hotLeadInfo, HOT_LEAD_WAIT_MS, DESK_MARKS } = require('./ops');
 const { bookingTurn } = require('./booking');
-const { currentPage, routeEntry, storageKey, withPage } = require('./pages');
+const { CAVITE_PAGE_ID, currentPage, routeEntry, storageKey, withPage } = require('./pages');
 const { PageSwitches, pageKey } = require('./page-switches');
 const { mediaReceivedNote, applyCustomerGuard, asksCheckupFee, checkupFeeReply, scriptedReply, quoteKnownTv, CHECKUP_NUDGE, listEstimate, wantsListedPrice, knownSize, discountReply } = require('./estimate');
 const { quickReply } = require('./quick-replies');
@@ -282,6 +282,9 @@ class Bot {
         continue;
       }
       if (!page.token) {
+        // Cavite on the Main-only service: nothing is read into or stored in customer state.
+        // Only two signals go to the separate Cavite booking-form backup (Supabase).
+        if (String(page.id) === CAVITE_PAGE_ID) this.forwardCaviteFormSignals(entry);
         this.log.info(`ignored webhook entry ${page.id}: no page access token`);
         continue;
       }
@@ -2071,6 +2074,43 @@ class Bot {
     return results;
   }
 
+  // Cavite booking-form backup signals: "staff sent the booking draft" and "Botcake sent
+  // something". Echoes only; no customer message, Cavite token or stored state is used.
+  forwardCaviteFormSignals(entry) {
+    if (!this.cfg.caviteFormBackup) return;
+    const project = 'https://fhjarnogglakehaztbbj.supabase.co';
+    const key = this.cfg.supabaseServiceRoleKey;
+    if (!key || String(this.cfg.supabaseUrl || '').replace(/\/+$/, '') !== project) return;
+    for (const ev of entry.messaging || []) {
+      const m = ev && ev.message;
+      if (!m || !m.is_echo) continue;
+      const psid = ev.recipient && String(ev.recipient.id || '');
+      if (!/^\d{5,30}$/.test(psid)) continue;
+      const appId = m.app_id !== undefined && m.app_id !== null ? String(m.app_id) : '';
+      let kind = '';
+      if (appId && (this.cfg.botcakeAppIds || []).includes(appId)) kind = 'botcake';
+      else if (bookingConfirm.textIsStaffFormSignal(m.text, this.cfg)) kind = 'staff';
+      else {
+        // First sighting of each other echo app on Cavite: helps confirm Botcake's app id there.
+        const seenApps = this.caviteEchoApps ||= new Set();
+        if (appId && !seenApps.has(appId) && seenApps.size < 20) { seenApps.add(appId); this.log.info(`cavite echo app_id=${appId} (not forwarded)`); }
+        continue;
+      }
+      const body = JSON.stringify({ page_id: CAVITE_PAGE_ID, psid, kind, ts: Number(ev.timestamp) || this.now() });
+      const job = fetch(project + '/functions/v1/cavite-staff-booking-link', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + key, apikey: key, 'Content-Type': 'application/json' },
+        body,
+        signal: AbortSignal.timeout(15000),
+      }).then((res) => {
+        this.log.info(`cavite form ${kind} signal ${short(psid)} → HTTP ${res.status}`);
+      }).catch(() => this.log.warn(`cavite form ${kind} signal ${short(psid)} not delivered`));
+      const jobs = this.caviteSignals ||= new Set();
+      jobs.add(job);
+      job.finally(() => jobs.delete(job));
+    }
+  }
+
   noteStaffFormLink(psid, source) {
     const page = currentPage() || (this.cfg.pages || []).find((p) => p.primary) || null;
     const pageName = pageKey(page);
@@ -2586,7 +2626,8 @@ class Bot {
     // Staff pasted the plain form link. Remember the chat. Do not edit their message.
     // Our signed follow-up also contains the host; that echo is not another staff link.
     let follow = null;
-    if (bookingConfirm.textIsStaffFormSignal(m.text, this.cfg)) {
+    const fromBotcake = !!appId && (this.cfg.botcakeAppIds || []).includes(appId);
+    if (!fromBotcake && bookingConfirm.textIsStaffFormSignal(m.text, this.cfg)) {
       this.store.thread(psid).lastStaffFormEchoAt = Number(ev.timestamp) || this.now();
       follow = this.noteStaffFormLink(psid, 'staff');
     }
