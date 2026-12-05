@@ -740,10 +740,12 @@ test('the saved-reply phrase matches after normalizing case, spaces, punctuation
 test('Main Page: when Botcake stays silent after the staff draft, the booking flow is sent once', async () => {
   const s = await setup();
   const calls = [];
+  let failNext = 0;
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
     if (String(url).includes('/functions/v1/jmags-staff-booking-link')) {
       calls.push(JSON.parse(opts.body));
+      if (failNext > 0) { failNext--; return new Response(JSON.stringify({ ok: false, error: 'delivery_not_verified' }), { status: 502 }); }
       return new Response(JSON.stringify({ ok: true, sent: true, format: 'flow' }), { status: 200 });
     }
     return realFetch(url, opts);
@@ -751,6 +753,7 @@ test('Main Page: when Botcake stays silent after the staff draft, the booking fl
   try {
     s.app.cfg.supabaseUrl = 'https://fhjarnogglakehaztbbj.supabase.co';
     s.app.cfg.bookingBotcakeWaitMs = 400;
+    s.app.cfg.bookingBotcakeRetryMs = 0;
     s.app.cfg.botEnabled = false;
     const settle = async () => { await Promise.allSettled([...(s.app.bot.botcakeBackups || [])]); };
 
@@ -778,13 +781,34 @@ test('Main Page: when Botcake stays silent after the staff draft, the booking fl
     await settle();
     assert.equal(calls.length, 1);
 
+    // A failed send is retried once.
+    const flaky = '5550004434';
+    s.app.bot.store.addTurn(flaky, 'user', 'hello po', Date.now());
+    failNext = 1;
+    await s.webhook(echo(flaky, SAVED_REPLY));
+    await settle();
+    assert.equal(calls.filter((c) => c.psid === flaky).length, 2);
+    assert.equal(s.app.store.data.botcakePending[flaky], undefined);
+
+    // A restart during the wait: the saved check is finished at startup; a stale one is dropped.
+    const before = calls.length;
+    s.app.store.data.botcakePending = {
+      5550004435: { staffAt: Date.now() - 5000, dueAt: Date.now() },
+      5550004436: { staffAt: Date.now() - 20 * 60 * 1000, dueAt: Date.now() - 19 * 60 * 1000 },
+    };
+    s.app.bot.staffBookingLinksInFlight = new Set();
+    assert.equal(s.app.bot.resumeBotcakeBackups(), 1);
+    await settle();
+    assert.deepEqual(calls.slice(before).map((c) => c.psid), ['5550004435']);
+    assert.deepEqual(s.app.store.data.botcakePending, {});
+
     // The switch BOOKING_BOTCAKE_BACKUP=false turns the backup off.
     s.app.cfg.bookingBotcakeBackup = false;
     const off = '5550004433';
     s.app.bot.store.addTurn(off, 'user', 'hello po', Date.now());
     await s.webhook(echo(off, SAVED_REPLY));
     await settle();
-    assert.equal(calls.length, 1);
+    assert.equal(calls.filter((c) => c.psid === off).length, 0);
   } finally { globalThis.fetch = realFetch; await s.close(); }
 });
 

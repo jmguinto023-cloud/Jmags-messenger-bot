@@ -132,6 +132,7 @@ function loadConfig(env = process.env) {
     // send Botcake's booking flow after BOOKING_BOTCAKE_WAIT_MS. Empty stays on.
     bookingBotcakeBackup: bool(env.BOOKING_BOTCAKE_BACKUP, true),
     bookingBotcakeWaitMs: num(env.BOOKING_BOTCAKE_WAIT_MS, 15000),
+    bookingBotcakeRetryMs: num(env.BOOKING_BOTCAKE_RETRY_MS, 8000),
     // Botcake's Messenger app id(s): their echoes mean Botcake already answered.
     botcakeAppIds: list(env.BOTCAKE_APP_IDS).length ? list(env.BOTCAKE_APP_IDS) : ['556376998159104'],
     // Saved-reply text that counts as sending the form, even with no URL. | separated.

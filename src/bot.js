@@ -2132,23 +2132,7 @@ class Bot {
         this.log.warn('Main staff booking link: authorized integration not configured');
         return;
       }
-      const pending = this.staffBookingLinksInFlight ||= new Set();
-      const recipient = String(psid);
-      if (pending.has(recipient)) return;
-      pending.add(recipient);
-      const staffAt = thread.lastStaffFormEchoAt || now;
-      const wait = Math.max(0, Number(this.cfg.bookingBotcakeWaitMs) || 0);
-      const job = new Promise((r) => setTimeout(r, wait)).then(async () => {
-        if ((thread.lastBotcakeEchoAt || 0) > staffAt) {
-          this.log.info(`Main staff booking link: Botcake answered ${short(psid)} – no backup needed`);
-          return;
-        }
-        this.log.info(`Main staff booking link: no Botcake reply for ${short(psid)} after ${Math.round(wait / 1000)}s – sending the booking flow`);
-        await this.sendMainBookingFlow(recipient, thread, now, project, key);
-      }).finally(() => pending.delete(recipient));
-      const jobs = this.botcakeBackups ||= new Set();
-      jobs.add(job);
-      job.finally(() => jobs.delete(job));
+      this.scheduleMainBackup(String(psid), thread.lastStaffFormEchoAt || now, now + Math.max(0, Number(this.cfg.bookingBotcakeWaitMs) || 0));
       return; // detached on purpose: the wait must not hold up other webhook events
     }
     const link = this.cfg.bookingShortLink ? this.shortBookingLink(psid, pageName) : bookingConfirm.bookingFormLink(this.cfg, psid, pageName);
@@ -2167,8 +2151,68 @@ class Bot {
     this.log.info(`personal form link sent ${pageName} ${short(psid)}`);
   }
 
+  // Main Page backup check, saved to disk so a restart during the wait does not lose it.
+  // Call inside the Main Page context (withPage).
+  scheduleMainBackup(recipient, staffAt, dueAt) {
+    const pending = this.staffBookingLinksInFlight ||= new Set();
+    if (pending.has(recipient)) return;
+    pending.add(recipient);
+    const saved = this.store.data.botcakePending ||= {};
+    saved[recipient] = { staffAt, dueAt };
+    this.store.flushNow();
+    const thread = this.store.thread(recipient);
+    const wait = Math.max(0, dueAt - this.now());
+    const job = new Promise((r) => setTimeout(r, wait)).then(async () => {
+      if (this.botcakeAnswered(thread, staffAt)) {
+        this.log.info(`Main staff booking link: Botcake answered ${short(recipient)} – no backup needed`);
+        return;
+      }
+      this.log.info(`Main staff booking link: no Botcake reply for ${short(recipient)} – sending the booking flow`);
+      let sent = await this.sendMainBookingFlow(recipient, thread, this.now());
+      // One retry for a short network or Botcake hiccup, unless Botcake answered meanwhile.
+      if (!sent && !this.botcakeAnswered(thread, staffAt)) {
+        await new Promise((r) => setTimeout(r, Math.max(0, Number(this.cfg.bookingBotcakeRetryMs) || 0)));
+        if (!this.botcakeAnswered(thread, staffAt)) {
+          this.log.info(`Main staff booking link: retrying ${short(recipient)}`);
+          sent = await this.sendMainBookingFlow(recipient, thread, this.now());
+        }
+      }
+    }).catch((e) => this.log.warn('Main staff booking link backup error', e && e.message))
+      .finally(() => {
+        pending.delete(recipient);
+        const left = this.store.data.botcakePending || {};
+        if (left[recipient] && left[recipient].staffAt === staffAt) { delete left[recipient]; this.store.flushNow(); }
+      });
+    const jobs = this.botcakeBackups ||= new Set();
+    jobs.add(job);
+    job.finally(() => jobs.delete(job));
+  }
+
+  botcakeAnswered(thread, staffAt) {
+    return (thread.lastBotcakeEchoAt || 0) > staffAt;
+  }
+
+  // Startup: finish backup checks that a restart interrupted. Older than 10 minutes: dropped
+  // (staff will have seen it by then; a late form would only confuse the customer).
+  resumeBotcakeBackups() {
+    const saved = this.store.data.botcakePending || {};
+    const main = (this.cfg.pages || []).find((p) => String(p.id || '') === '102622881557025');
+    let resumed = 0;
+    for (const [psid, row] of Object.entries(saved)) {
+      if (!main || !row || this.now() - Number(row.staffAt || 0) > 10 * 60 * 1000) { delete saved[psid]; continue; }
+      withPage(main, () => this.scheduleMainBackup(psid, Number(row.staffAt), Number(row.dueAt) || this.now()));
+      resumed++;
+    }
+    this.store.flushNow();
+    return resumed;
+  }
+
   // Main Page backup: Botcake's booking flow (falls back to the plain link) via Supabase.
-  async sendMainBookingFlow(recipient, thread, now, project, key) {
+  // true = Botcake accepted it.
+  async sendMainBookingFlow(recipient, thread, now) {
+    const project = 'https://fhjarnogglakehaztbbj.supabase.co';
+    const key = this.cfg.supabaseServiceRoleKey;
+    if (!key) return false;
     try {
       const res = await fetch(project + '/functions/v1/jmags-staff-booking-link', {
         method: 'POST',
@@ -2178,14 +2222,16 @@ class Bot {
       });
       const result = await res.json().catch(() => null);
       if (!res.ok || result?.sent !== true) {
-        this.log.warn(`Main staff booking link not verified (HTTP ${res.status}); no duplicate fallback`);
-        return;
+        this.log.warn(`Main staff booking link not verified (HTTP ${res.status}${result?.category ? ' ' + result.category : ''})`);
+        return false;
       }
       thread.personalLinkSentAt = now;
       this.store.flushNow();
       this.log.info(`personal form link sent sanpablo ${short(recipient)} via Botcake (${result.format || 'flow'})`);
+      return true;
     } catch {
-      this.log.warn('Main staff booking link delivery unverified; no duplicate fallback');
+      this.log.warn('Main staff booking link delivery unverified (network)');
+      return false;
     }
   }
 

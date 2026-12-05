@@ -35,6 +35,8 @@ if (require.main === module) {
   purge(); setInterval(purge, 24 * 3600e3).unref();
   const unpaused = app.bot.clearAutomatedPauses();
   if (unpaused.length) log.info(`resumed ${unpaused.length} chat(s) paused by automated Page echoes`);
+  const resumedBackups = app.bot.resumeBotcakeBackups();
+  if (resumedBackups) log.info(`resumed ${resumedBackups} Main booking-form backup check(s) after restart`);
   app.bot.startFollowups();
   // Read-only, privacy-limited diagnostic for missing fixed TV reminders after
   // a restart. No customer message content or full customer identifiers logged.
