@@ -144,3 +144,64 @@ test('Main-only production webhook sends Main approved FAQ but ignores all Cavit
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Main-only service forwards only Cavite booking-form signals to the separate Cavite backup', async () => {
+  const mock = await startMock();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jmags-cavite-signal-'));
+  const secret = 'safe-test-app-secret';
+  const env = {
+    PORT: '0', VERIFY_TOKEN: 'test', APP_SECRET: secret, APP_ID: '123456789',
+    PAGE_ACCESS_TOKEN: 'MAIN_TOKEN', JMAGS_MAIN_PROTECTED: 'true',
+    CAVITE_PAGE_ACCESS_TOKEN: 'CAVITE_TOKEN', BOT_ENABLED: 'false',
+    GRAPH_API_BASE: mock.base, LLM_BASE_URL: mock.base + '/v1',
+    LLM_MODEL: 'mock-model', LLM_API_KEY: 'test-key',
+    SUPABASE_URL: 'https://fhjarnogglakehaztbbj.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
+    DATA_DIR: dir, LOG_LEVEL: 'silent',
+  };
+  const app = build(env);
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('/functions/v1/cavite-staff-booking-link')) {
+      calls.push({ auth: opts.headers.Authorization, body: JSON.parse(opts.body) });
+      return new Response('{"ok":true}', { status: 202 });
+    }
+    return realFetch(url, opts);
+  };
+  let mid = 0;
+  const post = async (messaging) => {
+    const raw = JSON.stringify({ object: 'page', entry: [{ id: CAVITE_PAGE_ID, time: Date.now(), messaging: [messaging] }] });
+    await realFetch('http://127.0.0.1:' + app.server.address().port + '/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex') },
+      body: raw,
+    });
+    await app.bot.idle();
+    await Promise.allSettled([...(app.bot.caviteSignals || [])]);
+  };
+  const echo = (psid, text, appId) => ({ sender: { id: CAVITE_PAGE_ID }, recipient: { id: psid }, timestamp: Date.now(),
+    message: { mid: 'cav.' + ++mid, is_echo: true, app_id: appId, text } });
+  try {
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const draft = 'Hello Mam/Sir eto po ang schedule form niyo para ma book na po kayo paki click ng link sa ibaba at fill upan para sa details salamat po 😊';
+    await post(echo('5550007001', draft, '263902037430900'));
+    await post(echo('5550007001', 'Magpa-Book na', '556376998159104'));
+    await post(echo('5550007001', 'ok po salamat', '263902037430900'));
+    await post({ sender: { id: '5550007001' }, recipient: { id: CAVITE_PAGE_ID }, timestamp: Date.now(), message: { mid: 'cav.' + ++mid, text: draft } });
+    assert.deepEqual(calls.map((c) => [c.body.kind, c.body.psid, c.body.page_id]), [
+      ['staff', '5550007001', CAVITE_PAGE_ID],
+      ['botcake', '5550007001', CAVITE_PAGE_ID],
+    ]);
+    assert.ok(calls.every((c) => c.auth === 'Bearer test-service-role'));
+    // Still Main-only: no Cavite token used, no message sent, nothing stored.
+    assert.equal(mock.calls.pages.length, 0);
+    assert.equal(mock.calls.messages.length, 0);
+    assert.equal(Object.keys(app.store.data.threads || {}).length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+    await app.bot.idle();
+    app.server.close();
+    await mock.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
