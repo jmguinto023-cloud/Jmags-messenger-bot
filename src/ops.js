@@ -576,10 +576,20 @@ function customerRows(ops, branch) {
     .filter((c) => !branch || branch === 'ALL' || c.jobIds.length)
     .map((c) => {
       const linked = c.jobIds.map((id) => ops.jobs.find((j) => j.id === id)).find((j) => j && j.psid);
+      const latest = pickJob(jobsForCustomer(ops, c)) || {};
       return {
         name: c.name,
         phone: c.phone,
-        address: c.address,
+        address: c.address || latest.address || '',
+        city: latest.city || '',
+        landmark: latest.landmark || '',
+        mapLink: latest.mapLink || '',
+        branch: latest.branch || '',
+        jobId: latest.id || '',
+        unitType: latest.unitType || '',
+        brand: latest.brand || '',
+        size: latest.size || '',
+        issue: latest.issue || '',
         jobs: c.jobIds.length,
         paid: totalPaidFor(ops, c),
         psid: linked ? String(linked.psid) : '',

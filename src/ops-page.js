@@ -688,10 +688,34 @@ function jobsTab(view) {
   </section>`;
 }
 
+// Plain text staff paste into Messenger, SMS or the tech group chat.
+function customerMapUrl(c) {
+  if (c.mapLink) return c.mapLink;
+  const query = [c.address, c.city, c.landmark].filter(Boolean).join(', ');
+  return query ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}` : '';
+}
+
+function customerCopyText(c) {
+  const unit = [c.unitType || '', [c.brand, c.size].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+  const lines = [
+    ['Name', c.name],
+    ['Contact', c.phone],
+    ['Address', c.address],
+    ['City', c.city],
+    ['Landmark', c.landmark],
+    ['Branch', c.branch],
+    ['Unit', unit],
+    ['Issue', c.issue],
+    ['Job', c.jobId],
+    ['Google Maps', customerMapUrl(c)],
+  ].filter(([, v]) => String(v || '').trim()).map(([k, v]) => `${k}: ${String(v).trim()}`);
+  return lines.join('\n');
+}
+
 function customersTab(view) {
   const rows = view.customers.map((c, i) => `<div class="cust-row">
     <div><div class="person${i % 7 === 3 ? ' green' : ''}">${esc(c.name)}</div><div class="meta">${esc(c.phone)} · ${esc(c.address)}</div>${markChips(view, c.cardId, c.marks)}</div>
-    <div class="right"><div>${esc(c.jobs)} job${Number(c.jobs) === 1 ? '' : 's'}</div><div class="meta">${peso(c.paid)}</div></div>
+    <div class="right"><div>${esc(c.jobs)} job${Number(c.jobs) === 1 ? '' : 's'}</div><div class="meta">${peso(c.paid)}</div><button class="ghost copy-details" type="button" data-copy="${esc(customerCopyText(c))}">⧉ Copy</button></div>
   </div>`).join('');
   return `<section>
     <div class="page-head"><h1>Customers</h1><input class="search grow" placeholder="Search name, number, address" data-filter=".cust-row"></div>
