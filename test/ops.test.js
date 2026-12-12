@@ -307,6 +307,11 @@ test('import requires the admin token and the operations page stays behind the d
     assert.match(customers, /Liza Mercado/);
     assert.match(customers, /09170001122/);
     assert.match(customers, /12 Test Street/);
+    assert.match(customers, /class="ghost copy-details"/);
+    const copy = /data-copy="([^"]*Liza Mercado[^"]*)"/.exec(customers);
+    assert.ok(copy, 'Liza Mercado has a copy button');
+    assert.match(copy[1], /Name: Liza Mercado\nContact: 09170001122\nAddress: 12 Test Street/);
+    assert.match(copy[1], /Google Maps: https:\/\/www\.google\.com\/maps/);
     const money = await (await fetch(`${s.base}/ops?tab=money&period=all`, { headers: { Cookie: jar } })).text();
     assert.match(money, /Cavite investor 50%/);
     assert.match(money, /Real profit per branch/);

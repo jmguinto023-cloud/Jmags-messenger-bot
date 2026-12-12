@@ -59,6 +59,17 @@ document.addEventListener('click', async (event) => {
   }
 });
 
+// Customers tab: copy the customer's full details, Google Maps link included.
+document.addEventListener('click', async (event) => {
+  const btn = event.target.closest && event.target.closest('.copy-details');
+  if (!btn) return;
+  const label = btn.dataset.label || btn.textContent;
+  btn.dataset.label = label;
+  const copied = await copyText(btn.getAttribute('data-copy') || '');
+  btn.textContent = copied ? 'Copied ✓' : 'Hindi nakopya';
+  setTimeout(() => { btn.textContent = label; }, 2000);
+});
+
 const cardSearch = document.getElementById('card-search');
 if (cardSearch) {
   cardSearch.addEventListener('input', () => {
