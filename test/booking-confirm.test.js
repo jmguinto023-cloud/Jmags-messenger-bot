@@ -296,6 +296,64 @@ test('signed webhook sends one Regular message, retries do not, and a later ques
   } finally { await s.close(); }
 });
 
+test('Botcake "Magpa-Book na" link (ref=bc_<psid>) sends the confirm only to a chat that was sent the form', async () => {
+  const s = await setup();
+  try {
+    assert.equal(bc.readUnsignedRef('bc_5551113333'), '5551113333');
+    assert.equal(bc.readUnsignedRef('bc_12'), '');
+    assert.equal(bc.refShape(s.app.cfg, 'bc_5551113333'), 'botcake');
+    assert.equal(bc.refShape(s.app.cfg, 'junk'), 'unknown');
+    const psid = '5551113333';
+    const t = s.app.bot.store.thread(psid);
+    t.lastUserTs = Date.now();
+    t.lastStaffFormEchoAt = Date.now() - 60 * 1000;
+    const raw = submission({
+      name: 'Rosa Cruz', willingToWait: 'no', service: 'PRIORITY', pdate: '2026-11-12', ref: `bc_${psid}`,
+    }, 'sub-bc');
+    const ok = await postHook(s, raw, { 'X-Webhook-Signature': jws(raw) });
+    assert.equal(ok.body.sent, true);
+    assert.equal(s.mock.calls.messages.at(-1).recipient.id, psid);
+    assert.equal(sentTexts(s.mock).length, 1);
+
+    // A chat the bot never sent the form to: nothing is sent, staff are flagged.
+    const stranger = '5551114444';
+    s.app.bot.store.thread(stranger).lastUserTs = Date.now();
+    const raw2 = submission({ name: 'X', willingToWait: 'yes', pdate: '2026-11-12', ref: `bc_${stranger}` }, 'sub-bc-2');
+    const no = await postHook(s, raw2, { 'X-Webhook-Signature': jws(raw2) });
+    assert.equal(no.body.sent, false);
+    assert.equal(no.body.reason, 'botcake link not matched to a recent chat');
+
+    // Form sent too long ago: not trusted.
+    const old = '5551115555';
+    const ot = s.app.bot.store.thread(old);
+    ot.lastUserTs = Date.now();
+    ot.lastBotcakeEchoAt = Date.now() - 8 * 86400 * 1000;
+    const raw3 = submission({ name: 'Y', willingToWait: 'yes', pdate: '2026-11-12', ref: `bc_${old}` }, 'sub-bc-3');
+    const stale = await postHook(s, raw3, { 'X-Webhook-Signature': jws(raw3) });
+    assert.equal(stale.body.sent, false);
+    assert.equal(sentTexts(s.mock).length, 1);
+  } finally { await s.close(); }
+});
+
+test('Botcake bc_ link works on the Cavite Page too, using the Cavite token', async () => {
+  const s = await setup({ CAVITE_PAGE_ACCESS_TOKEN: 'CAV-TOKEN' });
+  try {
+    const psid = '5551117777';
+    const at = Date.now();
+    // Customer writes to Cavite, then Botcake sends its "Magpa-Book na" flow there (a Page echo).
+    await s.webhook({ object: 'page', entry: [{ id: CAVITE, time: at, messaging: [{ sender: { id: psid }, recipient: { id: CAVITE }, timestamp: at, message: { mid: `bk.${++n}`, text: 'pa book po' } }] }] });
+    await s.webhook({ object: 'page', entry: [{ id: CAVITE, time: at + 1000, messaging: [{ sender: { id: CAVITE }, recipient: { id: psid }, timestamp: at + 1000, message: { mid: `bk.${++n}`, is_echo: true, app_id: 556376998159104, text: 'Magpa-Book na' } }] }] });
+    const before = s.mock.calls.pages.length;
+    const raw = submission({ name: 'Cora', willingToWait: 'yes', service: 'REGULAR', pdate: '2026-11-12', ref: `bc_${psid}` }, 'sub-bc-cav');
+    const out = await postHook(s, raw, { 'X-Webhook-Signature': jws(raw) });
+    assert.equal(out.body.sent, true);
+    const hit = s.mock.calls.pages.slice(before).find((p) => p.kind === 'message' && p.token === 'CAV-TOKEN');
+    assert.ok(hit, 'Cavite Page token was not used');
+    assert.match(hit.path, new RegExp(CAVITE));
+    assert.equal(s.mock.calls.pages.slice(before).some((p) => p.kind === 'message' && p.token === 'T'), false);
+  } finally { await s.close(); }
+});
+
 test('webhook still sends when the Page switch and BOT_ENABLED are off', async () => {
   const s = await setup();
   try {

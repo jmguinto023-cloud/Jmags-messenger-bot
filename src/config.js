@@ -125,6 +125,7 @@ function loadConfig(env = process.env) {
     bookingPhoneMatch: bool(env.BOOKING_PHONE_MATCH, false),
     // Match a form to a chat only after staff or the bot sent that chat the form link.
     bookingStaffLinkMatch: bool(env.BOOKING_STAFF_LINK_MATCH, true),
+    bookingBotcakeRefDays: Number(env.BOOKING_BOTCAKE_REF_DAYS || 7),
     bookingStaffLinkDays: num(env.BOOKING_STAFF_LINK_DAYS, 7),
     // After a staff form-link echo, send one signed link. Empty stays on.
     bookingAutoPersonalLink: bool(env.BOOKING_AUTO_PERSONAL_LINK, true),
