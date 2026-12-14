@@ -1750,12 +1750,12 @@ class Bot {
     }
     const who = await this.resolveBookingCustomer(sub);
     const fields = bookingConfirm.identityFieldSummary(sub);
-    if (who.via === 'token' || who.via === 'ref') {
+    if (who.via === 'token' || who.via === 'ref' || who.via === 'botcake-ref') {
       this.log.info(`booking webhook identity token=ok ${pageKey(who.page)} ${short(who.psid)}`);
     } else if (who.via === 'browser-confirm') {
       this.log.info(`booking webhook identity token=absent matched browser confirm ${pageKey(who.page)} ${short(who.psid)}`);
-    } else if (sub.token) {
-      this.log.info(`booking webhook identity token=rejected ${who.error || 'bad messenger token'}`);
+    } else if (sub.token || sub.ref) {
+      this.log.info(`booking webhook identity rejected ref=${bookingConfirm.refShape(this.cfg, sub.ref)} ${who.error || 'bad messenger token'}`);
     } else {
       this.log.info(`booking webhook identity ${fields}`);
     }
@@ -1796,6 +1796,7 @@ class Bot {
   async resolveBookingCustomer(sub) {
     const ident = bookingConfirm.identityFrom(this.cfg, sub);
     if (ident.error) return { error: ident.error };
+    if (ident.unsigned) return this.resolveBotcakeRef(ident.psid);
     if (!ident.psid) {
       const pending = this.takePendingFormConfirm(sub);
       if (pending) {
@@ -2321,6 +2322,21 @@ class Bot {
       }
     }
     return picked;
+  }
+
+  // ?ref=bc_<psid> from Botcake's "Magpa-Book na" button is not signed. Trust it only
+  // when this bot saw the booking form go to that exact chat (the staff draft or a
+  // Botcake message) within BOOKING_BOTCAKE_REF_DAYS. Anything else goes to staff.
+  resolveBotcakeRef(psid) {
+    const maxAge = Math.max(0, Number(this.cfg.bookingBotcakeRefDays) || 0) * 24 * HOUR;
+    const now = this.now();
+    const proof = (t) => Math.max(Number(t.lastStaffFormEchoAt) || 0, Number(t.lastBotcakeEchoAt) || 0, Number(t.personalLinkSentAt) || 0);
+    const hits = this.threadsForPsid(psid).filter((h) => {
+      const at = proof(h.thread);
+      return at > 0 && now - at <= maxAge;
+    });
+    if (hits.length !== 1) return { error: hits.length > 1 ? 'ambiguous messenger thread' : 'botcake link not matched to a recent chat' };
+    return { psid: String(psid), page: hits[0].page, via: 'botcake-ref' };
   }
 
   threadsForPsid(psid) {
