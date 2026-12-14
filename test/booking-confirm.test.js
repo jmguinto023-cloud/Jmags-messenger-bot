@@ -335,6 +335,25 @@ test('Botcake "Magpa-Book na" link (ref=bc_<psid>) sends the confirm only to a c
   } finally { await s.close(); }
 });
 
+test('Botcake bc_ link works on the Cavite Page too, using the Cavite token', async () => {
+  const s = await setup({ CAVITE_PAGE_ACCESS_TOKEN: 'CAV-TOKEN' });
+  try {
+    const psid = '5551117777';
+    const at = Date.now();
+    // Customer writes to Cavite, then Botcake sends its "Magpa-Book na" flow there (a Page echo).
+    await s.webhook({ object: 'page', entry: [{ id: CAVITE, time: at, messaging: [{ sender: { id: psid }, recipient: { id: CAVITE }, timestamp: at, message: { mid: `bk.${++n}`, text: 'pa book po' } }] }] });
+    await s.webhook({ object: 'page', entry: [{ id: CAVITE, time: at + 1000, messaging: [{ sender: { id: CAVITE }, recipient: { id: psid }, timestamp: at + 1000, message: { mid: `bk.${++n}`, is_echo: true, app_id: 556376998159104, text: 'Magpa-Book na' } }] }] });
+    const before = s.mock.calls.pages.length;
+    const raw = submission({ name: 'Cora', willingToWait: 'yes', service: 'REGULAR', pdate: '2026-11-12', ref: `bc_${psid}` }, 'sub-bc-cav');
+    const out = await postHook(s, raw, { 'X-Webhook-Signature': jws(raw) });
+    assert.equal(out.body.sent, true);
+    const hit = s.mock.calls.pages.slice(before).find((p) => p.kind === 'message' && p.token === 'CAV-TOKEN');
+    assert.ok(hit, 'Cavite Page token was not used');
+    assert.match(hit.path, new RegExp(CAVITE));
+    assert.equal(s.mock.calls.pages.slice(before).some((p) => p.kind === 'message' && p.token === 'T'), false);
+  } finally { await s.close(); }
+});
+
 test('webhook still sends when the Page switch and BOT_ENABLED are off', async () => {
   const s = await setup();
   try {
