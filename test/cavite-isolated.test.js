@@ -167,3 +167,67 @@ test('Cavite known auto reply does not pause eligible conversation', async () =>
   assert.equal(t.history[0].via, 'auto');
   assert.equal(t.pausedUntil || 0, 0);
 });
+
+test('Cavite-only bot: Botcake bc_ form link gets the follow-up; San Pablo forms are left alone', async () => {
+  const mock = await startMock({});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jmags-cavite-bc-'));
+  const secret = 'test-only-cavite-app-secret';
+  const hook = 'test-only-hook';
+  const app = build({
+    PORT: '0', JMAGS_CAVITE_ONLY: 'true',
+    PAGE_ID: MAIN_PAGE_ID, PAGE_ACCESS_TOKEN: 'DO_NOT_USE_MAIN',
+    CAVITE_PAGE_ID: CAVITE_PAGE_ID, CAVITE_PAGE_ACCESS_TOKEN: 'CAVITE_TOKEN',
+    APP_ID: '123123', APP_SECRET: secret, VERIFY_TOKEN: 'cavite-verify',
+    GRAPH_API_BASE: mock.base, LLM_BASE_URL: mock.base + '/v1',
+    LLM_MODEL: 'mock-model', LLM_API_KEY: 'test-only',
+    DATA_DIR: dir, BOT_ENABLED: 'false', LOG_LEVEL: 'silent',
+    NETLIFY_WEBHOOK_SECRET: hook, BOOKING_CONFIRM_ENABLED: 'true',
+  });
+  let seq = 0;
+  const port = () => app.server.address().port;
+  const post = async (messaging) => {
+    const raw = JSON.stringify({ object: 'page', entry: [{ id: CAVITE_PAGE_ID, time: Date.now(), messaging: [messaging] }] });
+    await fetch('http://127.0.0.1:' + port() + '/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex') },
+      body: raw,
+    });
+    await app.bot.idle();
+  };
+  const form = async (id, data) => {
+    const res = await fetch('http://127.0.0.1:' + port() + '/booking/netlify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + hook },
+      body: JSON.stringify({ id, form_name: 'booking', data }),
+    });
+    return res.json();
+  };
+  try {
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    const psid = '7770001111';
+    const now = Date.now();
+    await post({ sender: { id: psid }, recipient: { id: CAVITE_PAGE_ID }, timestamp: now, message: { mid: 'cbc.' + ++seq, text: 'pa book po' } });
+    await post({ sender: { id: CAVITE_PAGE_ID }, recipient: { id: psid }, timestamp: now + 1000, message: { mid: 'cbc.' + ++seq, is_echo: true, app_id: 556376998159104, text: 'Magpa-Book na' } });
+    const before = mock.calls.messages.length;
+    const ok = await form('sub-cav-bc', { name: 'Cora', willingToWait: 'no', service: 'PRIORITY', pdate: '2026-12-20', ref: 'bc_' + psid });
+    assert.equal(ok.sent, true);
+    assert.equal(mock.calls.messages.length, before + 1);
+    assert.equal(mock.calls.messages.at(-1).recipient.id, psid);
+    assert.ok(mock.calls.pages.filter(p => p.kind === 'message').every(p => p.token === 'CAVITE_TOKEN'));
+
+    // A San Pablo customer's Botcake link, a plain form, and a missing answer: no send, no staff flag here.
+    const other = await form('sub-sp-bc', { name: 'Sam', willingToWait: 'yes', pdate: '2026-12-20', ref: 'bc_7770002222' });
+    assert.equal(other.reason, 'not this Page');
+    const plain = await form('sub-sp-plain', { name: 'Pia', willingToWait: 'yes', pdate: '2026-12-20' });
+    assert.equal(plain.reason, 'not this Page');
+    const noAnswer = await form('sub-sp-none', { name: 'Nia', pdate: '2026-12-20' });
+    assert.equal(noAnswer.sent, false);
+    assert.equal(mock.calls.messages.length, before + 1);
+    const flagged = Object.values(app.store.data.threads).filter(t => t && t.bookingNeedsStaff);
+    assert.equal(flagged.length, 0);
+  } finally {
+    await app.bot.idle();
+    app.server.close();
+    await mock.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
