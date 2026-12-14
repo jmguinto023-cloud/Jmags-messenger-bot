@@ -67,6 +67,21 @@ function readRef(cfg, ref) {
   return m[1];
 }
 
+// Botcake's form link: ref=bc_<psid>. Unsigned; see identityFrom.
+function readUnsignedRef(ref) {
+  const m = /^bc_(\d{5,30})$/.exec(String(ref || '').trim());
+  return m ? m[1] : '';
+}
+
+// Which kind of ref arrived, for logs only (never the value).
+function refShape(cfg, ref) {
+  const r = String(ref || '').trim();
+  if (!r) return 'absent';
+  if (readRef(cfg, r)) return 'signed';
+  if (readUnsignedRef(r)) return 'botcake';
+  return 'unknown';
+}
+
 // Binds one PSID to one Page. A swapped page or PSID does not verify.
 function makeToken(cfg, psid, page) {
   const key = normalizePageKey(page);
@@ -378,8 +393,12 @@ function identityFrom(cfg, sub) {
   }
   if (row.ref) {
     const psid = readRef(cfg, row.ref);
-    if (!psid) return { error: 'bad messenger token' };
-    return { psid, page: normalizePageKey(row.page), via: 'ref' };
+    if (psid) return { psid, page: normalizePageKey(row.page), via: 'ref' };
+    // Botcake's "Magpa-Book na" button links to ?ref=bc_<psid>. It is not signed, so the
+    // caller only trusts it when that chat was sent the booking form recently.
+    const unsigned = readUnsignedRef(row.ref);
+    if (unsigned) return { psid: unsigned, page: normalizePageKey(row.page), via: 'botcake-ref', unsigned: true };
+    return { error: 'bad messenger token' };
   }
   if (row.psid || row.page) return { error: 'bad messenger token' };
   return { via: 'none' };
@@ -756,7 +775,7 @@ function firstSkip(store, id, reason, now) {
 }
 
 module.exports = {
-  makeRef, readRef, makeToken, readToken, bookingFormLink, personalizeFormUrls,
+  makeRef, readRef, readUnsignedRef, refShape, makeToken, readToken, bookingFormLink, personalizeFormUrls,
   plainFormUrl, expandShortLink, shortLinkHtml, identityFieldSummary, retryableSkip, SHORT_LINK_MS,
   PAIR_WINDOW_MS: 3 * 60 * 1000,
   normalizePageKey, pageRecord, normalizeWait, bookingKind, confirmText, agreeAckText,

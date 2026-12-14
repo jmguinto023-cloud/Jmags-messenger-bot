@@ -1652,18 +1652,25 @@ class Bot {
     }
     const kind = bookingConfirm.bookingKind(sub);
     if (!kind) {
+      if (this.cfg.caviteOnly) return { status: 200, body: { ok: true, sent: false, reason: 'missing yes/no answer' } };
       const fresh = bookingConfirm.firstSkip(this.store, `sub:${sub.submissionId}`, 'missing yes/no answer', this.now());
       if (fresh) await this.flagBookingStaff('', null, { name: sub.name, reason: 'missing yes/no answer', mobileLast4: bookingConfirm.mobileLast4(sub.mobile) });
       return { status: 200, body: { ok: true, sent: false, reason: 'missing yes/no answer' } };
     }
     const who = await this.resolveBookingCustomer(sub);
     const fields = bookingConfirm.identityFieldSummary(sub);
-    if (who.via === 'token' || who.via === 'ref') {
+    // The form webhook reaches both bots. The Cavite-only bot answers only a form it can
+    // tie to one of its own chats; everything else is the San Pablo bot's to handle or flag.
+    if (who.quiet || (this.cfg.caviteOnly && !who.psid)) {
+      this.log.info(`booking webhook left to San Pablo bot ref=${bookingConfirm.refShape(this.cfg, sub.ref)} ${fields}`);
+      return { status: 200, body: { ok: true, sent: false, reason: 'not this Page' } };
+    }
+    if (who.via === 'token' || who.via === 'ref' || who.via === 'botcake-ref') {
       this.log.info(`booking webhook identity token=ok ${pageKey(who.page)} ${short(who.psid)}`);
     } else if (who.via === 'browser-confirm') {
       this.log.info(`booking webhook identity token=absent matched browser confirm ${pageKey(who.page)} ${short(who.psid)}`);
-    } else if (sub.token) {
-      this.log.info(`booking webhook identity token=rejected ${who.error || 'bad messenger token'}`);
+    } else if (sub.token || sub.ref) {
+      this.log.info(`booking webhook identity rejected ref=${bookingConfirm.refShape(this.cfg, sub.ref)} ${who.error || 'bad messenger token'}`);
     } else {
       this.log.info(`booking webhook identity ${fields}`);
     }
@@ -1704,6 +1711,7 @@ class Bot {
   async resolveBookingCustomer(sub) {
     const ident = bookingConfirm.identityFrom(this.cfg, sub);
     if (ident.error) return { error: ident.error };
+    if (ident.unsigned) return this.resolveBotcakeRef(ident.psid);
     if (!ident.psid) {
       const pending = this.takePendingFormConfirm(sub);
       if (pending) {
@@ -2130,6 +2138,23 @@ class Bot {
     return picked;
   }
 
+  // ?ref=bc_<psid> from Botcake's "Magpa-Book na" button is not signed. Trust it only
+  // when this bot saw the booking form go to that exact chat (the staff draft or a
+  // Botcake message) within BOOKING_BOTCAKE_REF_DAYS. The form webhook also reaches
+  // the San Pablo bot, so a link that matches no chat here is that bot's: stay quiet.
+  resolveBotcakeRef(psid) {
+    const maxAge = Math.max(0, Number(this.cfg.bookingBotcakeRefDays) || 0) * 24 * HOUR;
+    const now = this.now();
+    const proof = (t) => Math.max(Number(t.lastStaffFormEchoAt) || 0, Number(t.lastBotcakeEchoAt) || 0, Number(t.personalLinkSentAt) || 0);
+    const hits = this.threadsForPsid(psid).filter((h) => {
+      const at = proof(h.thread);
+      return at > 0 && now - at <= maxAge;
+    });
+    if (hits.length > 1) return { error: 'ambiguous messenger thread' };
+    if (!hits.length) return { quiet: true, reason: 'botcake link not for this Page' };
+    return { psid: String(psid), page: hits[0].page, via: 'botcake-ref' };
+  }
+
   threadsForPsid(psid) {
     const id = String(psid || '');
     const hits = [];
@@ -2298,12 +2323,18 @@ class Bot {
     // That path already paused the bot and stored the line. Ignoring the echo
     // keeps it from being counted a second time.
     if (appId && appId === this.cfg.appId) return;
+    // Botcake sent something here (e.g. its "Magpa-Book na" flow). Proof for ref=bc_<psid>.
+    if (appId && (this.cfg.botcakeAppIds || []).includes(appId)) {
+      const bt = this.store.thread(psid);
+      bt.lastBotcakeEchoAt = Math.max(bt.lastBotcakeEchoAt || 0, Number(ev.timestamp) || this.now());
+    }
     if (appId && this.cfg.ignoreEchoAppIds.includes(appId)) return;
     if (this.store.seen(m.mid)) return;
     // Staff pasted the plain form link. Remember the chat. Do not edit their message.
     // Our signed follow-up also contains the host; that echo is not another staff link.
     let follow = null;
     if (bookingConfirm.textIsStaffFormSignal(m.text, this.cfg)) {
+      this.store.thread(psid).lastStaffFormEchoAt = Number(ev.timestamp) || this.now();
       follow = this.noteStaffFormLink(psid, 'staff');
     }
     const t = this.store.thread(psid);

@@ -46,6 +46,8 @@ function loadConfig(env = process.env) {
     graphVersion: env.GRAPH_API_VERSION || 'v26.0',
     pageInboxAppId: String(env.PAGE_INBOX_APP_ID || '263902037430900'),
     ignoreEchoAppIds: list(env.IGNORE_ECHO_APP_IDS),
+    botcakeAppIds: list(env.BOTCAKE_APP_IDS).length ? list(env.BOTCAKE_APP_IDS) : ['556376998159104'],
+    bookingBotcakeRefDays: Number(env.BOOKING_BOTCAKE_REF_DAYS || 7),
     // Echoes from these app ids are Meta automations, not a person in Page Inbox.
     // They are logged and do not start the human pause. Empty = no ids ignored.
     pageAiAppIds: list(env.PAGE_AI_APP_IDS),
